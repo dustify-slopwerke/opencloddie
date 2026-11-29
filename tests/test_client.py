@@ -395,5 +395,119 @@ class MailboxCliTest(unittest.TestCase):
         self.assertIn("no session selected", result.stderr)
 
 
+class ChatContextMetricTest(unittest.TestCase):
+    """The header's ctx value is the latest response, not turn totals."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.client = load_client_module()
+
+    def _runner(self, *, context=None):
+        client = self.client
+
+        class Stub(client.ChatRunner):
+            def __init__(self):
+                self.context_tokens = context
+                self.usage = {}
+                self.claude_session_id = "s_test"
+                self.cost_usd = 0.0
+                self.status = "idle"
+                self.turn_id = "t1"
+                self.turn_active = True
+                self.turn_checkpointed = False
+                self.turn_aborted = False
+                self._interrupt_error_emitted = False
+                self._reset_emitted = False
+                self.current_message_id = ""
+                self._assistant_block_message = ""
+                self._assistant_block_index = 0
+                self._message_usage = {}
+                self.emitted = []
+                self.state_fields = []
+
+            def _flush_deltas(self, **_kwargs):
+                pass
+
+            def _emit(self, kind, payload, **_kwargs):
+                self.emitted.append((kind, payload))
+
+            def _set_state_fields(self, **fields):
+                for key, value in fields.items():
+                    setattr(self, key, value)
+                self.state_fields.append(fields)
+
+            def _set_status(self, status, **_kwargs):
+                self.status = status
+
+            def _send_agent(self, _obj):
+                pass
+
+        return Stub()
+
+    def test_cumulative_result_usage_does_not_set_context(self):
+        runner = self._runner(context=51_000)
+        runner._on_result(
+            {
+                "subtype": "success",
+                "session_id": "s_test",
+                "usage": {
+                    "input_tokens": 673_438,
+                    "cache_read_input_tokens": 6_025_984,
+                    "output_tokens": 7_608,
+                },
+            }
+        )
+        self.assertEqual(runner.context_tokens, 51_000)
+        self.assertNotIn(
+            "context_tokens",
+            {key for fields in runner.state_fields for key in fields},
+        )
+
+    def test_assistant_usage_sets_current_context(self):
+        runner = self._runner(context=None)
+        runner._on_assistant(
+            {
+                "message": {
+                    "id": "msg_1",
+                    "content": [{"type": "text", "text": "hi"}],
+                    "usage": {
+                        "input_tokens": 2_519,
+                        "cache_read_input_tokens": 48_000,
+                        "cache_creation_input_tokens": 0,
+                        "output_tokens": 600,
+                    },
+                }
+            }
+        )
+        self.assertEqual(runner.context_tokens, 51_119)
+        self.assertEqual(runner.state_fields[-1]["context_tokens"], 51_119)
+
+    def test_subagent_usage_is_ignored(self):
+        runner = self._runner(context=51_119)
+        runner._on_assistant(
+            {
+                "parent_tool_use_id": "toolu_1",
+                "message": {
+                    "id": "msg_sub",
+                    "content": [{"type": "text", "text": "sub"}],
+                    "usage": {"input_tokens": 5, "output_tokens": 5},
+                },
+            }
+        )
+        self.assertEqual(runner.context_tokens, 51_119)
+
+    def test_clear_resets_context(self):
+        runner = self._runner(context=6_699_422)
+        runner._on_result(
+            {
+                "subtype": "success",
+                "local_command": "clear",
+                "session_id": "s_test",
+                "usage": {"input_tokens": 0, "output_tokens": 0},
+            }
+        )
+        self.assertEqual(runner.context_tokens, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

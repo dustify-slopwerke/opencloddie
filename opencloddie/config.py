@@ -100,9 +100,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "permission_timeout_seconds": 3600,
         "auto_restart": True,
         "store_tool_outputs": True,
-        # Empty = defer to Claude Code's permissions.defaultMode (the same
-        # setting the TUI uses).  Values: default|acceptEdits|plan|auto|dontAsk.
-        "permission_mode": "",
+        # Force this permission mode for chat sessions.  "auto" matches Claude
+        # Code's own default for interactive sessions; set "" to defer to
+        # permissions.defaultMode (the same setting the TUI uses).
+        # Values: default|acceptEdits|plan|auto|dontAsk.
+        "permission_mode": "auto",
         "min_claude_version": "2.1.300",
     },
     "database": {

@@ -6,6 +6,22 @@ All notable changes to opencloddie are documented here.  The format follows
 
 ## [Unreleased]
 
+## [0.6.16] - 2026-11-29
+
+### Changed
+
+- Chat now defaults to Claude Code's `auto` permission mode instead of
+  deferring to `permissions.defaultMode`.  Set `chat.permission_mode` to the
+  empty string to restore the previous defer-to-settings behaviour.
+
+### Fixed
+
+- The chat header's `ctx` value now reports the current context window instead
+  of the cumulative input across every API call in the turn, which could show
+  millions of tokens.  It is read from the latest main-agent response and is
+  cleared when `/clear` resets the conversation.  Subagent responses no longer
+  affect it.
+
 ## [0.6.15] - 2026-11-28
 
 ### Added

@@ -36,6 +36,14 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(cfg["server"]["behind_proxy"], False)
         self.assertEqual(cfg["web"]["dev_user"], "")
         self.assertGreaterEqual(len(cfg["gateway"]["models"]), 3)
+        self.assertEqual(cfg["chat"]["permission_mode"], "auto")
+
+    def test_empty_permission_mode_still_defers(self):
+        cfg = build_default_config()
+        cfg["chat"]["permission_mode"] = ""
+        write_config(self.path, cfg)
+        loaded = load_config(self.path)
+        self.assertEqual(loaded["chat"]["permission_mode"], "")
 
     def test_init_and_load(self):
         init_config(self.path)

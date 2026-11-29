@@ -54,7 +54,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
-VERSION = "0.6.15"
+VERSION = "0.6.16"
 APP = "opencloddie"
 USER_AGENT = f"{APP}-cli/{VERSION}"
 DEFAULT_TIMEOUT = 30
@@ -4936,6 +4936,10 @@ class ChatRunner:
         if self._reset_emitted:
             return
         self._reset_emitted = True
+        self._message_usage = {}
+        # 0 rather than None: the hub ignores absent/None state fields, so a
+        # zero is what actually clears the stale metric from the web header.
+        self._set_state_fields(context_tokens=0)
         self._emit(
             "conversation_reset",
             {
@@ -5092,6 +5096,7 @@ class ChatRunner:
         if isinstance(usage, dict):
             self._message_usage = usage
         parent = obj.get("parent_tool_use_id")
+        self._update_context_tokens(usage, parent=parent)
         block_uuid = obj.get("uuid") or message_id
         content = message.get("content")
         if not isinstance(content, list):
@@ -5209,10 +5214,9 @@ class ChatRunner:
         usage = obj.get("usage")
         updates: dict = {"claude_session_id": self.claude_session_id}
         if isinstance(usage, dict):
+            # Cumulative across every API call in the turn; the current
+            # context size comes from each assistant message instead.
             self.usage = usage
-            context = self._context_from_usage(usage)
-            if context is not None:
-                updates["context_tokens"] = context
         cost = obj.get("total_cost_usd")
         if cost is not None:
             try:
@@ -5231,6 +5235,21 @@ class ChatRunner:
         self._interrupt_error_emitted = False
         self._set_status("idle")
 
+    def _update_context_tokens(self, usage: object, *, parent: object) -> None:
+        """Reflect the latest main-agent response's context size.
+
+        ``result.usage`` is cumulative across every API call in a turn, so it
+        must not be used for this.  The per-message usage on an ``assistant``
+        event is the context window at that point.  Subagent messages have
+        their own window and are ignored.
+        """
+        if parent is not None:
+            return
+        context = self._context_from_usage(usage) if isinstance(usage, dict) else None
+        if context is None or context == self.context_tokens:
+            return
+        self._set_state_fields(context_tokens=context)
+
     @staticmethod
     def _context_from_usage(usage: dict) -> int | None:
         total = 0
@@ -5238,6 +5257,7 @@ class ChatRunner:
             "input_tokens",
             "cache_read_input_tokens",
             "cache_creation_input_tokens",
+            "output_tokens",
         ):
             try:
                 total += int(usage.get(key) or 0)
