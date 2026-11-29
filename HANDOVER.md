@@ -1,4 +1,4 @@
-# opencloddie handover — 2026-11-28
+# opencloddie handover — 2026-11-29
 
 This is the working handover for the `opencloddie` session. Read this before
 clearing context. It records the current deployment, what was built and fixed,
@@ -7,26 +7,25 @@ the traps we hit, and the next steps.
 ## Current state
 
 - **Production**: https://oc.dustify.com, container `opencloddie-opencloddie-1`,
-  image `r.dustify.com/opencloddie:0.6.15`, healthy
-  (`/healthz` → `{"ok":true,"version":"0.6.15","mode":"web"}`).
+  image `r.dustify.com/opencloddie:0.6.16`, healthy
+  (`/healthz` → `{"ok":true,"version":"0.6.16","mode":"web"}`).
 - **Source**: `/home/user/src/opencloddie`, branch `main`, release commit
-  `afb6f1d` (`release: opencloddie 0.6.15`), tag `v0.6.15` on both remotes
+  `933236f` (`release: opencloddie 0.6.16`), tag `v0.6.16` on both remotes
   (`origin` Gitea and `github`).
-- **Release**: GitHub Release `v0.6.15` published with client, wheel and sdist;
+- **Release**: GitHub Release `v0.6.16` published with client, wheel and sdist;
   GHCR multi-arch image published; Release, CI and CodeQL green.
 - **Compose**: `~/compose/opencloddie/compose.yml` is pinned to
-  `r.dustify.com/opencloddie:0.6.15`.
-- **Local client**: `~/.local/bin/opencloddie` is 0.6.15. The `opencloddie`
-  session was restarted on 0.6.15; its launch file and running agent are
-  0.6.15, so the client fixes and the 16 GiB session memory cap are active.
+  `r.dustify.com/opencloddie:0.6.16`.
+- **Local client**: `~/.local/bin/opencloddie` is 0.6.16. The running
+  `opencloddie` chat runner is still the 0.6.15 process until it restarts, so
+  this session's `ctx` header keeps the old value until then; new sessions and
+  restarted runners use the 0.6.16 fix.
 - **Session**: `opencloddie` / `s_6d6e5823821dafeb` on host `orangepi5-plus`,
-  cwd `/home/user/src/opencloddie`. Current mode is **chat** (the 19:43 TUI
-  handoff was reverted by switching back to Chat); chat history is preserved in
-  the hub and permission mode is `auto`.
-- **Hub sessions**: `opencloddie`, `admin` and `fa` are online in chat mode
-  (checked 2026-11-28); `eve-o-tool` is absent. `fa` is back after the
-  2026-11-28 OOM/restart and its history is intact. The `opencloddie` session
-  was restarted on 0.6.15 (launch file version 0.6.15, memory cap active).
+  cwd `/home/user/src/opencloddie`. Current mode is **chat**; chat history is
+  preserved in the hub and permission mode is `auto`.
+- **Hub sessions**: `opencloddie` and `admin` are online in chat mode
+  (checked 2026-11-29); `fa` and `eve-o-tool` are absent. `admin` and
+  `opencloddie` have history intact.
 
 ## Important: the “handover” mix-up
 
@@ -49,7 +48,7 @@ the same endpoint with `{"mode":"chat","force":true}` (headers:
 `Remote-User: <user>` and `X-OpenCloddie-Client: web`). Do not repeat the
 chat→TUI call unless you actually want the terminal.
 
-## What shipped in 0.6.6 – 0.6.15
+## What shipped in 0.6.6 – 0.6.16
 
 The work in this session was the native web chat UI and its reliability.
 
@@ -107,6 +106,12 @@ The work in this session was the native web chat UI and its reliability.
   grew to ~118 GB and the kernel OOM tore down the whole `tmux-spawn` scope.
   The runner marker is v3; existing sessions upgrade once on the next
   `opencloddie run` (the session is recreated and Claude resumes).
+- **0.6.16** — Permission and metric defaults. `chat.permission_mode` now
+  defaults to `auto` (empty still defers to Claude Code's
+  `permissions.defaultMode`). The chat header's `ctx` metric now uses the latest
+  main-agent per-response usage instead of the cumulative `result.usage` that
+  could show millions of tokens; subagent responses are ignored and `/clear`
+  resets it. Client-side, so a runner restart is needed to pick it up.
 
 ## Key files
 
@@ -156,10 +161,11 @@ GitHub Release workflow runs on the tag and publishes GHCR + assets. See
 
 ## Known issues / next steps
 
-- **Client versions**: `opencloddie` is on 0.6.15 after the restart (client
-  fixes and memory cap active). `admin` and `fa` are online in chat but their
-  client versions were not checked; restart them if they need the 0.6.15
-  client-side fixes or the memory cap.
+- **Client versions**: the local client binary is 0.6.16 and production serves
+  0.6.16, but the `opencloddie` chat runner is still the 0.6.15 process until it
+  restarts, so its `ctx` fix is not visible in this session yet. `admin` is
+  online in chat on an older client; restart it with `opencloddie run` to pick
+  up 0.6.16.
 - **Session memory cap**: default 16384 MiB, set `memory_limit_mb` in the
   client config or `OPENCLODDIE_MEMORY_LIMIT_MB`, `0` disables. Existing
   sessions pick it up on the next `opencloddie run` (runner v3 upgrade recreates
@@ -172,9 +178,9 @@ GitHub Release workflow runs on the tag and publishes GHCR + assets. See
 - **Kill E2E**: the former flake (`test_terminal_roundtrip_and_kill`, tmux
   surviving the API kill) is fixed in 0.6.14: `Pty.close()` is idempotent and
   `tmux_kill` verifies with a retry. Re-run the loop if it ever flakes again.
-- **Missing/offline sessions**: `eve-o-tool` is absent. `admin` and `fa` are
-  back online (2026-11-28); their histories are intact. `fa`'s OOM incident is
-  recorded under 0.6.15 above.
+- **Missing/offline sessions**: `fa` and `eve-o-tool` are absent (checked
+  2026-11-29). `admin` and `opencloddie` are online and their histories are
+  intact. `fa`'s OOM incident is recorded under 0.6.15 above.
 - **Old internal message rows**: the UI hides internal instructions, but rows
   such as seq 43121 remain in the DB. Clearing chat history (in chat mode) or
   the `/clear` boundary removes them from the visible transcript.
@@ -188,25 +194,28 @@ GitHub Release workflow runs on the tag and publishes GHCR + assets. See
 - `/home/user/.claude/projects/-home-user-src-opencloddie/memory/MEMORY.md`
 - `/home/user/.claude/projects/-home-user-src-opencloddie/memory/opencloddie-production.md`
   (deploy history, release tags, current production notes)
-- `CHANGELOG.md` (0.6.0–0.6.15)
+- `CHANGELOG.md` (0.6.0–0.6.16)
 - `docs/ARCHITECTURE.md`, `docs/API.md`, `docs/CLIENT.md`,
   `docs/CHAT-PROTOCOL.md`, `docs/TROUBLESHOOTING.md`, `docs/RELEASE.md`
 
 ## Verification snapshot
 
-- Production `0.6.15` healthy (`/healthz` → `{"ok":true,"version":"0.6.15",
+- Production `0.6.16` healthy (`/healthz` → `{"ok":true,"version":"0.6.16",
   "mode":"web"}`); served `chat.js` contains `pruneGroup` and
   `resultRepeatsAssistant`, `chat-render.js` contains `chat-code-collapse`, and
-  `/install/opencloddie` serves a 0.6.15 client containing
-  `DEFAULT_SESSION_MEMORY_LIMIT_MB` and `opencloddie-runner-v3`.
+  `/install/opencloddie` serves a 0.6.16 client containing
+  `DEFAULT_SESSION_MEMORY_LIMIT_MB`, `opencloddie-runner-v3` and
+  `_update_context_tokens`.
 - Kill E2E: `test_terminal_roundtrip_and_kill` passed 60 consecutive local
   runs after the 0.6.14 fix (it used to fail within 2–6).
 - Memory cap: generated runner is `bash -n` clean and contains
   `ulimit -v 16777216`; a 3 GB allocation under a 2 GB cap fails with
   `MemoryError`; Claude Code 2.1.332 runs under the 16 GB default.
-- Full suite: 147 passed, 2 skipped; Release, CI and CodeQL green for
-  `v0.6.15`; GitHub Release has client, wheel and sdist; GHCR multi-arch
+- Full suite: 152 passed, 2 skipped; Release, CI and CodeQL green for
+  `v0.6.16`; GitHub Release has client, wheel and sdist; GHCR multi-arch
   image published.
-- Session restart (2026-11-28): `opencloddie` launch file version `0.6.15`,
-  running agent on the 0.6.15 binary, mode chat; `admin` and `fa` online in
-  chat; `eve-o-tool` absent.
+- Container health (2026-11-29): `{"ok":true,"version":"0.6.16","mode":"web"}`
+  and `{"ok":true,"version":"0.6.16","mode":"api"}`; local client
+  `~/.local/bin/opencloddie` is 0.6.16. Session `opencloddie` and `admin` online
+  in chat; `fa` and `eve-o-tool` absent. The running `opencloddie` chat runner
+  is still the 0.6.15 process until it restarts.
