@@ -7,31 +7,29 @@ the traps we hit, and the next steps.
 ## Current state
 
 - **Production**: https://oc.dustify.com, container `opencloddie-opencloddie-1`,
-  image `r.dustify.com/opencloddie:latest` (currently the 0.6.16 image), healthy
-  (`/healthz` → `{"ok":true,"version":"0.6.16","mode":"web"}`).
-- **Source**: `~/src/opencloddie`, branch `main`, HEAD `927dc3e`
-  (`docs: remove session identifiers from handover`); release commit `933236f`
-  (`release: opencloddie 0.6.16`), tag `v0.6.16` on both remotes (`origin`
+  image `r.dustify.com/opencloddie:latest` (the 0.6.17 image
+  `4b50fa27`), healthy (`/healthz` → `{"ok":true,"version":"0.6.17","mode":"web"}`).
+- **Source**: `~/src/opencloddie`, branch `main`, release commit `655b623`
+  (`release: opencloddie 0.6.17`), tag `v0.6.17` on both remotes (`origin`
   Gitea and `github`).
-- **Working tree**: two uncommitted fixes (see below), not tagged or deployed.
-  `main` still points at `927dc3e`.
-- **Release**: GitHub Release `v0.6.16` published with client, wheel and sdist;
-  GHCR multi-arch image published; Release, CI and CodeQL green.
+- **Working tree**: clean.
+- **Release**: GitHub Release `v0.6.17` published with client, wheel and sdist;
+  GHCR multi-arch (amd64/arm64) image published; Release, CI and CodeQL green.
 - **Compose**: `~/compose/opencloddie/compose.yml` is pinned to
   `r.dustify.com/opencloddie:latest`. Deploys retag `:latest` to the newly built
   image and recreate; the compose file does not need editing per release.
-- **Local client**: `~/.local/bin/opencloddie` is 0.6.16. The running chat
-  runner is still the 0.6.15 process until it restarts, so the current
-  session's `ctx` header keeps the old value until then; new sessions and
-  restarted runners use the 0.6.16 fix.
+- **Local client**: `~/.local/bin/opencloddie` is 0.6.17. The running chat
+  runner is still the 0.6.15 process until it restarts, so this session does not
+  yet emit `model_usage_since_last_result` (the per-turn cost falls back to
+  showing none) and keeps the old `ctx` behaviour; new sessions and restarted
+  runners use 0.6.17.
 - **Session**: the current chat session; cwd `~/src/opencloddie`. Current mode
   is **chat**; chat history is preserved in the hub and permission mode is
   `auto`.
 
-## Unreleased working tree — 2026-11-29
+## 0.6.17 — 2026-11-30
 
-Two chat fixes are implemented and tested locally, but **not committed, tagged
-or deployed**. They touch:
+Two chat fixes were released in 0.6.17 and deployed. They touch:
 
 - `opencloddie/web/chat.js`
 - `opencloddie/web/chat.css`
@@ -96,8 +94,8 @@ Fix:
 - `python3 -m py_compile opencloddie/client/opencloddie` passes.
 - No node/deno/bun runtime in this environment, so the JS/UI behaviour was
   **not browser-tested**.
-- Working tree is dirty as listed above; nothing committed, tagged or
-  deployed. Production is still healthy **0.6.16**.
+- Working tree was committed as `655b623`, tagged `v0.6.17`, pushed to both
+  remotes, and deployed; production reports **0.6.17**.
 
 ## Important: the “handover” mix-up
 
@@ -238,20 +236,21 @@ GitHub Release workflow runs on the tag and publishes GHCR + assets. See
 
 ## Known issues / next steps
 
-- **Unreleased chat fixes**: the live-status and per-turn-cost changes are in
-  the working tree only. Next steps: review/commit, add a CHANGELOG release
-  entry with a version bump, run `./scripts/test.sh`, tag `vX.Y.Z`, push both
-  remotes, then deploy (web asset + client change, so the running session's
-  runner must restart to pick up the client change). Until deployed, production
-  keeps the old pulsing rows and cumulative turn costs.
+- **Runner restart pending**: production and the local client are 0.6.17, but
+  this session's chat runner is still the 0.6.15 process. Restart it with the
+  controlled upgrade (delete both `~/.cache/opencloddie/runner-<sid>.sh` and
+  `~/.local/state/opencloddie/runner-<sid>.sh`, then `opencloddie run --name ...
+  --chat --no-attach`) to gain `model_usage_since_last_result` and the 0.6.16
+  `ctx` fix. The session hosting this chat cannot restart itself in-turn; use a
+  detached job or wait for the next natural restart.
 - **Cost estimate for gateway models**: the CLI's price table covers Anthropic
   models. Custom gateway model IDs are priced as `costBasis: "unknown"` (a
   guess), so treat per-turn $ as indicative for those models.
-- **Client versions**: the local client binary is 0.6.16 and production serves
-  0.6.16, but the running chat runner is still the 0.6.15 process until it
-  restarts, so the `ctx` fix is not visible yet. Restart the session with
-  `opencloddie run` to pick up 0.6.16. Other sessions are out of scope for this
-  handover.
+- **Client versions**: the local client binary is 0.6.17 and production serves
+  0.6.17, but the running chat runner is still the 0.6.15 process until it
+  restarts, so the `ctx` and per-turn cost fixes are not visible in this session
+  yet. Restart the session with `opencloddie run` to pick up 0.6.17. Other
+  sessions are out of scope for this handover.
 - **Session memory cap**: default 16384 MiB, set `memory_limit_mb` in the
   client config or `OPENCLODDIE_MEMORY_LIMIT_MB`, `0` disables. Existing
   sessions pick it up on the next `opencloddie run` (runner v3 upgrade recreates
