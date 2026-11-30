@@ -713,6 +713,7 @@
   background: var(--dim);
 }
 .chat-status-row.is-status .chat-status-dot { background: var(--warn); animation: chat-pulse 1.2s ease-in-out infinite; }
+.chat-status-row.is-notice .chat-status-dot { background: var(--warn); }
 .chat-status-row.is-handoff .chat-status-dot { background: var(--blue); }
 .chat-status-row .chat-row-text { color: var(--dim); font: 11px var(--mono); }
 

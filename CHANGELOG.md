@@ -6,6 +6,19 @@ All notable changes to opencloddie are documented here.  The format follows
 
 ## [Unreleased]
 
+## [0.6.17] - 2026-11-30
+
+### Fixed
+
+- Chat status rows such as `requesting` are now a single live indicator: the
+  row updates in place and is removed when the turn ends (or the runner goes
+  idle).  Replayed history no longer resurrects old pulsing rows, and
+  informational rows (rate limits, compaction boundaries) no longer pulse.
+- "Turn complete" rows now show the turn's own estimated cost, summed from the
+  CLI's `model_usage_since_last_result`, instead of the cumulative session
+  `total_cost_usd` — which made a small turn look like it cost dollars.  The
+  header still shows the session total, now labelled as such.
+
 ## [0.6.16] - 2026-11-29
 
 ### Changed

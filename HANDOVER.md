@@ -7,15 +7,19 @@ the traps we hit, and the next steps.
 ## Current state
 
 - **Production**: https://oc.dustify.com, container `opencloddie-opencloddie-1`,
-  image `r.dustify.com/opencloddie:0.6.16`, healthy
+  image `r.dustify.com/opencloddie:latest` (currently the 0.6.16 image), healthy
   (`/healthz` → `{"ok":true,"version":"0.6.16","mode":"web"}`).
-- **Source**: `~/src/opencloddie`, branch `main`, release commit `933236f`
+- **Source**: `~/src/opencloddie`, branch `main`, HEAD `927dc3e`
+  (`docs: remove session identifiers from handover`); release commit `933236f`
   (`release: opencloddie 0.6.16`), tag `v0.6.16` on both remotes (`origin`
   Gitea and `github`).
+- **Working tree**: two uncommitted fixes (see below), not tagged or deployed.
+  `main` still points at `927dc3e`.
 - **Release**: GitHub Release `v0.6.16` published with client, wheel and sdist;
   GHCR multi-arch image published; Release, CI and CodeQL green.
 - **Compose**: `~/compose/opencloddie/compose.yml` is pinned to
-  `r.dustify.com/opencloddie:0.6.16`.
+  `r.dustify.com/opencloddie:latest`. Deploys retag `:latest` to the newly built
+  image and recreate; the compose file does not need editing per release.
 - **Local client**: `~/.local/bin/opencloddie` is 0.6.16. The running chat
   runner is still the 0.6.15 process until it restarts, so the current
   session's `ctx` header keeps the old value until then; new sessions and
@@ -23,6 +27,77 @@ the traps we hit, and the next steps.
 - **Session**: the current chat session; cwd `~/src/opencloddie`. Current mode
   is **chat**; chat history is preserved in the hub and permission mode is
   `auto`.
+
+## Unreleased working tree — 2026-11-29
+
+Two chat fixes are implemented and tested locally, but **not committed, tagged
+or deployed**. They touch:
+
+- `opencloddie/web/chat.js`
+- `opencloddie/web/chat.css`
+- `opencloddie/web/chat-render.js`
+- `opencloddie/client/opencloddie`
+- `docs/CHAT-PROTOCOL.md` (result payload)
+- `CHANGELOG.md` (Unreleased → Fixed)
+
+### 1. CLI status rows are a live-only indicator
+
+The symptom was a dashed `requesting` pill whose dot kept pulsing after the
+turn finished, and old copies of it remained in the transcript (and returned
+pulsing after reload).
+
+Root cause: the CLI's `system/status` message is forwarded as a durable
+`status` event and persisted in the JSONL log; the web appended every
+non-`idle` status as a new row, and `.chat-status-row.is-status` has an
+infinite `chat-pulse` animation. Nothing removed the row on completion.
+
+Fix:
+
+- `showLiveStatus()` keeps exactly one `.chat-status-row.is-status.is-live`
+  row, updates its text in place, and moves it to the bottom.
+- `clearLiveStatus()` removes it on `result`, `error`, a terminal
+  (`idle`/`offline`/`error`) `state` frame, and `hello` when the turn already
+  finished.
+- Historical/replayed `status` events are skipped, so old pulsing rows do not
+  come back.
+- Durable informational rows (rate limit, compaction boundary, unsupported
+  block) now use `kind: 'notice'`; their dot does not pulse. Handoff/rewind
+  rows are unchanged.
+
+### 2. “Turn complete” cost is the turn's cost, not the session total
+
+The screenshot showed `$23.40 · 2,838 in · 1,791 out`. The token counts were
+per-turn, but the cost was the CLI's cumulative session estimate.
+
+Confirmed from the Claude Code 2.1.332 binary's embedded schema:
+
+- `result.total_cost_usd` — *"Cumulative estimated cost in USD for this
+  query() call … cumulative across turns in streaming-input sessions"*.
+- `result.usage` — per-turn, main-agent-loop only.
+- `result.model_usage_since_last_result` — per-result delta, keyed by model,
+  each entry has `costUSD`. This is the correct per-turn cost.
+
+Fix:
+
+- `ChatRunner._on_result` forwards `model_usage_since_last_result`.
+- `resultRow()` sums the entries' `costUSD` and uses that for the $ meta.
+- Old stored events without the field show no turn cost rather than the
+  session total.
+- The header still shows the cumulative session cost, now with the tooltip
+  “Estimated total cost for this session”.
+- Caveat: for non-Anthropic gateway model IDs (`deepseek-v4.1-flash`,
+  `qwen3.8-flash`, `glm-5.3-flash`, …) the CLI has no price row
+  (`costBasis: "unknown"`) and guesses a default rate, so even per-turn costs
+  are estimates there.
+
+### Verification / state
+
+- Full suite: **152 passed, 2 skipped** (94s) after these changes.
+- `python3 -m py_compile opencloddie/client/opencloddie` passes.
+- No node/deno/bun runtime in this environment, so the JS/UI behaviour was
+  **not browser-tested**.
+- Working tree is dirty as listed above; nothing committed, tagged or
+  deployed. Production is still healthy **0.6.16**.
 
 ## Important: the “handover” mix-up
 
@@ -133,7 +208,7 @@ The work in this session was the native web chat UI and its reliability.
 
 ```
 cd ~/src/opencloddie
-./scripts/test.sh              # 143 tests, 2 skipped; ~95s
+./scripts/test.sh              # 152 tests, 2 skipped; ~95s
 # known flaky: test_terminal_roundtrip_and_kill (tmux teardown); rerun first
 ```
 
@@ -142,14 +217,19 @@ Production deploy (web change):
 ```
 cd ~/src/opencloddie
 docker build -f deploy/Dockerfile \
+  -t r.dustify.com/opencloddie:latest \
   -t r.dustify.com/opencloddie:<version> .
-# bump ~/compose/opencloddie/compose.yml image tag
+# compose pins :latest, so no compose edit; recreate to pick up the new image
 docker compose -f ~/compose/opencloddie/compose.yml up -d --force-recreate
 curl -s http://<container-ip>:8787/healthz
 curl -fsSL -H 'Remote-User: <user>' \
   http://<container-ip>:8787/install/opencloddie \
   -o ~/.local/bin/opencloddie && chmod +x ~/.local/bin/opencloddie
 ```
+
+The compose pin is `:latest`; each deploy must retag `:latest` to the image
+just built (and keep the version tag), then recreate. Do not pin compose to a
+version or commit id.
 
 Release: bump `opencloddie/__init__.py` and the client `VERSION`, add a
 CHANGELOG entry, run the tests, commit, tag `vX.Y.Z`, push to both remotes. The
@@ -158,6 +238,15 @@ GitHub Release workflow runs on the tag and publishes GHCR + assets. See
 
 ## Known issues / next steps
 
+- **Unreleased chat fixes**: the live-status and per-turn-cost changes are in
+  the working tree only. Next steps: review/commit, add a CHANGELOG release
+  entry with a version bump, run `./scripts/test.sh`, tag `vX.Y.Z`, push both
+  remotes, then deploy (web asset + client change, so the running session's
+  runner must restart to pick up the client change). Until deployed, production
+  keeps the old pulsing rows and cumulative turn costs.
+- **Cost estimate for gateway models**: the CLI's price table covers Anthropic
+  models. Custom gateway model IDs are priced as `costBasis: "unknown"` (a
+  guess), so treat per-turn $ as indicative for those models.
 - **Client versions**: the local client binary is 0.6.16 and production serves
   0.6.16, but the running chat runner is still the 0.6.15 process until it
   restarts, so the `ctx` fix is not visible yet. Restart the session with
@@ -188,7 +277,7 @@ GitHub Release workflow runs on the tag and publishes GHCR + assets. See
 - `~/.claude/projects/-home-user-src-opencloddie/memory/MEMORY.md`
 - `~/.claude/projects/-home-user-src-opencloddie/memory/opencloddie-production.md`
   (deploy history, release tags, current production notes)
-- `CHANGELOG.md` (0.6.0–0.6.16)
+- `CHANGELOG.md` (0.6.0–0.6.16 plus the Unreleased section)
 - `docs/ARCHITECTURE.md`, `docs/API.md`, `docs/CLIENT.md`,
   `docs/CHAT-PROTOCOL.md`, `docs/TROUBLESHOOTING.md`, `docs/RELEASE.md`
 
@@ -208,6 +297,10 @@ GitHub Release workflow runs on the tag and publishes GHCR + assets. See
 - Full suite: 152 passed, 2 skipped; Release, CI and CodeQL green for
   `v0.6.16`; GitHub Release has client, wheel and sdist; GHCR multi-arch
   image published.
+- Working tree (2026-11-29): six modified files for the live status row and
+  per-turn cost fixes; `HEAD` is `927dc3e`; suite 152 passed / 2 skipped after
+  the changes; no JS runtime, so no browser verification; nothing committed or
+  deployed.
 - Container health (2026-11-29): `{"ok":true,"version":"0.6.16","mode":"web"}`
   and `{"ok":true,"version":"0.6.16","mode":"api"}`; local client
   `~/.local/bin/opencloddie` is 0.6.16. The current session is online in chat;

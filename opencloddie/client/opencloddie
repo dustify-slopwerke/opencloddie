@@ -54,7 +54,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
-VERSION = "0.6.16"
+VERSION = "0.6.17"
 APP = "opencloddie"
 USER_AGENT = f"{APP}-cli/{VERSION}"
 DEFAULT_TIMEOUT = 30
@@ -5202,7 +5202,11 @@ class ChatRunner:
             "result": obj.get("result"),
             "session_id": obj.get("session_id") or self.claude_session_id,
             "usage": obj.get("usage") or {},
+            # ``total_cost_usd`` is cumulative for the session; the CLI's
+            # per-result delta (with a per-model ``costUSD``) is what a turn
+            # summary should show.  Older CLI versions omit it.
             "total_cost_usd": obj.get("total_cost_usd"),
+            "model_usage_since_last_result": obj.get("model_usage_since_last_result") or {},
             "permission_denials": obj.get("permission_denials") or [],
             "terminal_reason": obj.get("terminal_reason"),
             "local_command": str(obj.get("local_command") or ""),

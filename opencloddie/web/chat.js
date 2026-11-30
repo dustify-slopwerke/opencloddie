@@ -969,7 +969,11 @@
       case 'state': {
         const next = normalizeChat(frame.chat);
         setChat(next);
-        if (next.status === 'idle' || next.status === 'offline' || next.status === 'error') state.streaming = false;
+        if (next.status === 'idle' || next.status === 'offline' || next.status === 'error') {
+          state.streaming = false;
+          // The turn (or the runner) is done; the live status row is stale.
+          clearLiveStatus();
+        }
         renderHeader();
         syncComposer();
         scheduleNotify();
@@ -996,6 +1000,12 @@
 
   function handleHello(frame) {
     if (frame.chat) setChat(frame.chat);
+    // A cached/restored live row belongs to a turn that may have finished
+    // while this socket was away.
+    const connectedStatus = String((state.chat && state.chat.status) || '');
+    if (!connectedStatus || connectedStatus === 'idle' || connectedStatus === 'offline' || connectedStatus === 'error') {
+      clearLiveStatus();
+    }
     if (frame.session && state.session) {
       Object.assign(state.session, frame.session);
       if (frame.session.chat) {
@@ -1066,6 +1076,7 @@
 
   function handleError(frame) {
     const message = frame && frame.message ? String(frame.message) : 'Chat error';
+    clearLiveStatus();
     appendTimeline(window.ChatRender.errorRow({ message }));
     resetDecidingCards();
     state.streaming = false;
@@ -1113,23 +1124,32 @@
       case 'message_stop': handleMessageStop(payload); break;
       case 'tool_result': handleToolResult(payload, historical); break;
       case 'result': handleResult(payload, historical); break;
-      case 'error': appendTimeline(window.ChatRender.errorRow(payload)); break;
-      case 'status':
-        if (payload.status && payload.status !== 'idle') {
-          appendTimeline(window.ChatRender.statusRow(String(payload.status), { kind: 'status' }));
+      case 'error':
+        clearLiveStatus();
+        appendTimeline(window.ChatRender.errorRow(payload));
+        break;
+      case 'status': {
+        const text = payload.status ? String(payload.status) : '';
+        if (!text || text === 'idle' || text === 'offline' || text === 'error') {
+          clearLiveStatus();
+        } else if (!historical) {
+          // Replayed status events are stale by definition: rendering them
+          // would resurrect a pulsing "requesting" row from an old turn.
+          showLiveStatus(text);
         }
         break;
+      }
       case 'rate_limit': {
         const info = payload && typeof payload === 'object' ? payload : {};
         const text = info.message || info.status || info.rate_limit_type || 'Rate limited — retrying';
-        appendTimeline(window.ChatRender.statusRow(String(text), { kind: 'status' }));
+        appendTimeline(window.ChatRender.statusRow(String(text), { kind: 'notice' }));
         break;
       }
       case 'conversation_reset':
         if (!historical) handleConversationReset();
         break;
       case 'compact_boundary':
-        appendTimeline(window.ChatRender.statusRow('Conversation compacted', { kind: 'status' }));
+        appendTimeline(window.ChatRender.statusRow('Conversation compacted', { kind: 'notice' }));
         break;
       case 'prompt_suggestion':
         if (!historical) setSuggestion(payload && payload.suggestion);
@@ -1303,7 +1323,7 @@
         return;
       }
       if (type) {
-        group.body.append(window.ChatRender.statusRow(`Unsupported block: ${String(type)}`, { kind: 'status' }));
+        group.body.append(window.ChatRender.statusRow(`Unsupported block: ${String(type)}`, { kind: 'notice' }));
       }
     } finally {
       pruneGroup(group);
@@ -1371,6 +1391,7 @@
       return;
     }
     state.streaming = false;
+    clearLiveStatus();
     finishRunningTools();
     state.chat = Object.assign({}, state.chat || {}, { status: 'idle' });
     const cost = Number(payload.total_cost_usd);
@@ -1762,7 +1783,13 @@
 
     const right = deps.h('div', { class: 'chat-head-right' },
       deps.h('span', { class: `chat-state is-${String(status).replace(/[^a-z_]/g, '')}`, text: humanStatus(status) }));
-    if (Number(chat.cost_usd)) right.append(deps.h('span', { class: 'chat-metric', text: window.ChatRender.fmtCost(chat.cost_usd) }));
+    if (Number(chat.cost_usd)) {
+      right.append(deps.h('span', {
+        class: 'chat-metric',
+        title: 'Estimated total cost for this session',
+        text: window.ChatRender.fmtCost(chat.cost_usd),
+      }));
+    }
     if (Number(chat.tokens_in) || Number(chat.tokens_out)) {
       right.append(deps.h('span', {
         class: 'chat-metric',
@@ -2033,6 +2060,35 @@
     const tl = timeline();
     if (!tl) return;
     for (const empty of tl.querySelectorAll('.chat-empty')) empty.remove();
+  }
+
+  // CLI status messages ("requesting", "retrying", …) describe the current
+  // moment, not history.  Keep exactly one live row at the bottom of the
+  // transcript and drop it when the turn ends, so an old status cannot keep
+  // pulsing after the request is complete.
+  function showLiveStatus(text) {
+    const tl = timeline();
+    if (!tl) return;
+    const label = String(text || '');
+    let row = tl.querySelector('.chat-status-row.is-status.is-live');
+    if (!row) {
+      row = window.ChatRender.statusRow(label, { kind: 'status' });
+      row.classList.add('is-live');
+      appendTimeline(row);
+      return;
+    }
+    const textEl = row.querySelector('.chat-row-text');
+    if (textEl) textEl.textContent = label;
+    // A later status belongs below any content that streamed since the row
+    // was created.
+    tl.append(row);
+    scrollIfPinned();
+  }
+
+  function clearLiveStatus() {
+    const tl = timeline();
+    if (!tl) return;
+    for (const row of tl.querySelectorAll('.chat-status-row.is-live')) row.remove();
   }
 
   /* ------------------------------------------------------- read + notify */

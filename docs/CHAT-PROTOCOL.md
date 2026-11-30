@@ -204,7 +204,7 @@ Stored in `chat_events(kind, payload)`; `event_id` dedupes replay.
 | `message_stop` | `{message_id, stop_reason, usage}` |
 | `user_message` | `{content, uuid, is_replay, checkpoint}` |
 | `tool_result` | `{tool_use_id, content, is_error, parent_tool_use_id, uuid}` (capped) |
-| `result` | `{subtype, is_error, result, session_id, usage, total_cost_usd, permission_denials, terminal_reason}` |
+| `result` | `{subtype, is_error, result, session_id, usage, total_cost_usd, model_usage_since_last_result, permission_denials, terminal_reason}` |
 | `permission` | `{permission_id, tool_name, input, suggestions, status:"pending"}` |
 | `permission_resolved` | `{permission_id, status, decision}` |
 | `error` | `{message, retryable}` |
@@ -218,6 +218,11 @@ Stored in `chat_events(kind, payload)`; `event_id` dedupes replay.
 
 `stream_event` deltas are never stored; they are forwarded as `delta` frames
 and reconciled by the next `assistant_block`.
+
+`result.total_cost_usd` is the CLI's cumulative estimate for the whole session,
+not the turn.  `result.model_usage_since_last_result` is the per-result delta
+(keyed by model, each entry carrying `costUSD`), and is what the turn summary
+displays.  CLI versions that predate that field leave it empty.
 
 ## Phase 2 additions
 

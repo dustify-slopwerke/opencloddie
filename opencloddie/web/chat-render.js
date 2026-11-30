@@ -1081,6 +1081,27 @@
   }
 
   /* ---------------------------------------------------------------- rows */
+  // ``total_cost_usd`` is the cumulative session estimate, so putting it on a
+  // turn row makes a small turn look enormous.  The CLI's
+  // ``model_usage_since_last_result`` is the per-result delta; sum the
+  // per-model ``costUSD`` values for this turn's cost.  Older CLI versions
+  // (and old stored events) omit it — then show no cost rather than the
+  // session total.
+  function turnCost(data) {
+    const since = data && data.model_usage_since_last_result;
+    if (!since || typeof since !== 'object' || Array.isArray(since)) return null;
+    let total = 0;
+    let found = false;
+    for (const entry of Object.values(since)) {
+      const cost = Number(entry && entry.costUSD);
+      if (Number.isFinite(cost)) {
+        total += cost;
+        found = true;
+      }
+    }
+    return found ? total : null;
+  }
+
   function resultRow(payload, options = {}) {
     const data = payload && typeof payload === 'object' ? payload : {};
     const isError = Boolean(data.is_error);
@@ -1096,7 +1117,7 @@
     // answer into two copies.
     if (text && !options.omitText) body.append(md(text));
     const meta = [];
-    const cost = Number(data.total_cost_usd);
+    const cost = turnCost(data);
     if (cost) meta.push(fmtCost(cost));
     const usage = data.usage;
     if (usage && typeof usage === 'object') {
