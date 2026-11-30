@@ -6,6 +6,24 @@ All notable changes to opencloddie are documented here.  The format follows
 
 ## [Unreleased]
 
+## [0.6.18] - 2026-11-30
+
+### Added
+
+- A compact activity badge in the chat header next to the model shows what is
+  running: active subagent count/labels, or the current tool (for example
+  `tool: Bash`).  It clears when the work finishes, the turn ends, the runner
+  goes idle, or the conversation resets, and survives session tab switches.
+
+### Fixed
+
+- Transcript rows no longer flex-shrink into thin strips when tall
+  subagent/nested blocks are present.  The timeline is a scrollable flex
+  column; its children now keep their natural height.
+- Orphan tool results — subagent output whose parent tool card is outside the
+  loaded page — render as expandable details (open by default) with a working
+  summary, instead of unclickable thin divs.
+
 ## [0.6.17] - 2026-11-30
 
 ### Fixed

@@ -1,14 +1,14 @@
 # Releasing
 
 opencloddie uses [Semantic Versioning](https://semver.org/) and GitHub Releases.
-The current release version is **0.6.17**.
+The current release version is **0.6.18**.
 
 ## Version sources
 
 The version lives in exactly one place — `opencloddie/__init__.py`:
 
 ```python
-__version__ = "0.6.17"
+__version__ = "0.6.18"
 ```
 
 - `pyproject.toml` reads it dynamically.
@@ -46,9 +46,9 @@ REMOTE=github ./scripts/release.sh --push   # push to GitHub (triggers the relea
 ```
 
 ```bash
-git tag -a v0.6.17 -m "opencloddie 0.6.17"
-git push github v0.6.17   # the release workflow runs on the github remote
-git push origin v0.6.17   # optional: keep the Gitea mirror in sync
+git tag -a v0.6.18 -m "opencloddie 0.6.18"
+git push github v0.6.18   # the release workflow runs on the github remote
+git push origin v0.6.18   # optional: keep the Gitea mirror in sync
 ```
 
 `.github/workflows/release.yml` then:
@@ -65,9 +65,9 @@ git push origin v0.6.17   # optional: keep the Gitea mirror in sync
 
 | Artifact | Location |
 | --- | --- |
-| Container image | `ghcr.io/dustify-slopwerke/opencloddie:0.6.17`, `:0.6`, `:latest` |
-| Wheel | `opencloddie-0.6.17-py3-none-any.whl` on the release |
-| Source distribution | `opencloddie-0.6.17.tar.gz` on the release |
+| Container image | `ghcr.io/dustify-slopwerke/opencloddie:0.6.18`, `:0.6`, `:latest` |
+| Wheel | `opencloddie-0.6.18-py3-none-any.whl` on the release |
+| Source distribution | `opencloddie-0.6.18.tar.gz` on the release |
 | Source archives | GitHub's automatic `zip`/`tar.gz` |
 | Client script | `opencloddie` on the release (also served by every server at `/install/opencloddie`) |
 
@@ -77,18 +77,18 @@ settings in GitHub and set its visibility to public if the world should pull it.
 ## Install the release
 
 ```bash
-docker pull ghcr.io/dustify-slopwerke/opencloddie:0.6.17
+docker pull ghcr.io/dustify-slopwerke/opencloddie:0.6.18
 docker run -d --name opencloddie \
   -p 127.0.0.1:8787:8787 -p 127.0.0.1:8788:8788 \
   -v opencloddie-data:/data \
-  ghcr.io/dustify-slopwerke/opencloddie:0.6.17
+  ghcr.io/dustify-slopwerke/opencloddie:0.6.18
 ```
 
 Or install the wheel attached to the release:
 
 ```bash
 python3 -m pip install \
-  https://github.com/dustify-slopwerke/opencloddie/releases/download/v0.6.17/opencloddie-0.6.17-py3-none-any.whl
+  https://github.com/dustify-slopwerke/opencloddie/releases/download/v0.6.18/opencloddie-0.6.18-py3-none-any.whl
 opencloddie-server init
 opencloddie-server run
 ```
@@ -104,22 +104,22 @@ chmod +x ~/.local/bin/opencloddie
 
 ```bash
 # image tags and platforms
-docker buildx imagetools inspect ghcr.io/dustify-slopwerke/opencloddie:0.6.17
+docker buildx imagetools inspect ghcr.io/dustify-slopwerke/opencloddie:0.6.18
 
 # provenance (GitHub CLI)
-gh attestation verify oci://ghcr.io/dustify-slopwerke/opencloddie:0.6.17 --owner dustify-slopwerke
+gh attestation verify oci://ghcr.io/dustify-slopwerke/opencloddie:0.6.18 --owner dustify-slopwerke
 
 # image health
-docker run --rm --entrypoint opencloddie-server ghcr.io/dustify-slopwerke/opencloddie:0.6.17 --version
+docker run --rm --entrypoint opencloddie-server ghcr.io/dustify-slopwerke/opencloddie:0.6.18 --version
 
 # release assets
-gh release view v0.6.17 --repo dustify-slopwerke/opencloddie
+gh release view v0.6.18 --repo dustify-slopwerke/opencloddie
 ```
 
 ## Rollback
 
 - This deployment pins `:latest`, which each deploy retags to the new image.
-  For rollback, redeploy an immutable tag (`:0.6.17` or a digest); do not rely
+  For rollback, redeploy an immutable tag (`:0.6.18` or a digest); do not rely
   on `:latest` to stay at the previous build.
 - To roll back, redeploy the previous tag and keep the same `/data` volume.
 - Do not delete a published release/tag if users may have pinned it; publish a

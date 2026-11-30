@@ -711,8 +711,11 @@
     const nodes = contentNodes(result.content, isError);
     if (!nodes.length) nodes.push(preOutput('(no output)', isError));
     const resultHost = h('div', { class: 'chat-tool-result' }, ...nodes);
-    const el = h('div', { class: `chat-tool chat-tool-orphan${isError ? ' is-error' : ''}` },
-      h('div', { class: 'chat-tool-head' },
+    const el = h('details', {
+      class: `chat-tool chat-tool-orphan${isError ? ' is-error' : ''}`,
+      open: true,
+    },
+      h('summary', { class: 'chat-tool-head' },
         h('span', { class: 'chat-tool-icon', text: '•' }),
         h('span', { class: 'chat-tool-name', text: 'tool result' }),
         h('span', { class: 'chat-tool-status is-error', text: isError ? 'error' : 'done' })),

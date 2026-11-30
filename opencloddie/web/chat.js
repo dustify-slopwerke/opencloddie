@@ -19,6 +19,8 @@
     groups: new Map(),
     streams: new Map(),
     toolCards: new Map(),
+    runningToolNames: new Map(),
+    activeSubagents: new Map(),
     nestedContainers: new Map(),
     applied: new Set(),
     appliedIds: new Set(),
@@ -453,6 +455,8 @@
     state.groups = new Map();
     state.streams = new Map();
     state.toolCards = new Map();
+    state.runningToolNames = new Map();
+    state.activeSubagents = new Map();
     state.runningTools = new Set();
     state.nestedContainers = new Map();
     state.applied = new Set();
@@ -499,6 +503,8 @@
       streams: state.streams,
       toolCards: state.toolCards,
       runningTools: state.runningTools,
+      runningToolNames: state.runningToolNames,
+      activeSubagents: state.activeSubagents,
       nestedContainers: state.nestedContainers,
       applied: state.applied,
       appliedIds: state.appliedIds,
@@ -538,6 +544,8 @@
     state.streams = entry.streams;
     state.toolCards = entry.toolCards;
     state.runningTools = entry.runningTools;
+    state.runningToolNames = entry.runningToolNames || new Map();
+    state.activeSubagents = entry.activeSubagents || new Map();
     state.nestedContainers = entry.nestedContainers;
     state.applied = entry.applied;
     state.appliedIds = entry.appliedIds;
@@ -605,6 +613,8 @@
     state.streams.clear();
     state.toolCards.clear();
     state.runningTools.clear();
+    state.runningToolNames.clear();
+    state.activeSubagents.clear();
     state.nestedContainers.clear();
     state.applied.clear();
     state.appliedIds.clear();
@@ -661,6 +671,7 @@
     state.loading = false;
     state.loaded = true;
     setChat(data.chat);
+    clearActivity();
     const events = Array.isArray(data.events) ? data.events : [];
     // Snapshot events are history: render them, but do not run live-only side
     // effects (revealing old approvals, toast/suggestion/status mutations).
@@ -973,6 +984,7 @@
           state.streaming = false;
           // The turn (or the runner) is done; the live status row is stale.
           clearLiveStatus();
+          clearActivity();
         }
         renderHeader();
         syncComposer();
@@ -1053,6 +1065,7 @@
     state.chat = Object.assign({}, state.chat || {},
       { mode: frame.mode || (state.chat && state.chat.mode) || 'chat', status: frame.status || 'idle' });
     if (frame.message) appendTimeline(window.ChatRender.statusRow(String(frame.message), { kind: 'handoff' }));
+    if (frame.mode === 'tui') clearActivity();
     renderHeader();
     syncComposer();
     scheduleNotify();
@@ -1077,6 +1090,7 @@
   function handleError(frame) {
     const message = frame && frame.message ? String(frame.message) : 'Chat error';
     clearLiveStatus();
+    clearActivity();
     appendTimeline(window.ChatRender.errorRow({ message }));
     resetDecidingCards();
     state.streaming = false;
@@ -1212,6 +1226,8 @@
     // turns.  They are not the reader's messages and must not appear in the
     // transcript (or become the "your last message" target).
     if (isInternalChatContent(content)) return;
+    clearActivity();
+    renderHeader();
     const text = window.ChatRender.contentText(content);
     const optimistic = historical ? null : takeOptimistic(text);
     let el = optimistic && optimistic.el ? optimistic.el : null;
@@ -1279,6 +1295,7 @@
     const block = payload.block && typeof payload.block === 'object' ? payload.block : {};
     const messageId = payload.message_id || '';
     const parent = payload.parent_tool_use_id || null;
+    if (parent && noteSubagent(parent)) renderHeader();
     const blockIndex = Number(payload.block_index) || 0;
     const group = ensureGroup(parent, messageId);
     if (!group) return;
@@ -1355,11 +1372,17 @@
   function handleToolResult(payload, historical) {
     const id = String(payload.tool_use_id || payload.id || '');
     const card = id ? state.toolCards.get(id) : null;
-    if (id) state.runningTools.delete(id);
+    if (id) {
+      state.runningTools.delete(id);
+      state.runningToolNames.delete(id);
+      state.activeSubagents.delete(id);
+    }
+    if (payload.parent_tool_use_id) noteSubagent(payload.parent_tool_use_id);
     if (!historical) state.streaming = false;
     if (card) card.setResult(payload);
     else appendTimeline(window.ChatRender.orphanToolResult(payload));
     if (!historical) scheduleComposerSync();
+    renderHeader();
   }
 
   function finishRunningTools() {
@@ -1367,6 +1390,8 @@
       const card = state.toolCards.get(id);
       if (card && typeof card.setStatus === 'function') card.setStatus('done', 'ok');
       state.runningTools.delete(id);
+      state.runningToolNames.delete(id);
+      state.activeSubagents.delete(id);
     }
   }
 
@@ -1380,6 +1405,7 @@
   }
 
   function handleResult(payload, historical) {
+    clearActivity();
     if (historical) {
       // Replayed history must not reset the live turn's status, cost or
       // running tools; only the row itself belongs in the transcript.
@@ -1411,11 +1437,37 @@
     scheduleNotify();
   }
 
+  function subagentLabel(name, input) {
+    const data = input && typeof input === 'object' ? input : {};
+    const label = data.subagent_type || data.subagentType || data.agent_type
+      || data.description || data.prompt || name;
+    return String(label || 'subagent').replace(/\s+/g, ' ').trim().slice(0, 40);
+  }
+
+  function noteSubagent(parentId, label) {
+    const id = String(parentId || '');
+    if (!id) return false;
+    const existing = state.activeSubagents.get(id);
+    if (existing && (!label || existing.label === label)) return false;
+    state.activeSubagents.set(id, {
+      label: String(label || (existing && existing.label) || ''),
+      started: existing ? existing.started : Date.now(),
+    });
+    return true;
+  }
+
+  function clearActivity() {
+    state.activeSubagents.clear();
+    state.runningToolNames.clear();
+  }
+
   function handleToolUse(block, group) {
     const id = block.id || block.tool_use_id || `tool_${++state.toolSeq}`;
     if (state.toolCards.has(id)) return;
     const name = String(block.name || 'tool');
     const input = block.input && typeof block.input === 'object' ? block.input : {};
+    state.runningToolNames.set(id, name);
+    if (/^(Agent|Task)$/i.test(name)) noteSubagent(id, subagentLabel(name, input));
     const card = window.ChatRender.toolCard(name, input, id);
     state.toolCards.set(id, card);
     state.runningTools.add(id);
@@ -1429,6 +1481,7 @@
       state.nestedContainers.set(id, card.nested);
     }
     group.body.append(card.el);
+    renderHeader();
   }
 
   /* --------------------------------------------------------------- groups */
@@ -1717,6 +1770,27 @@
     return labels[value] || value || '—';
   }
 
+  function activityBadge() {
+    const agents = Array.from(state.activeSubagents.values());
+    if (agents.length) {
+      const labels = Array.from(new Set(agents.map((entry) => entry.label).filter(Boolean)));
+      const text = agents.length === 1
+        ? (labels[0] ? `subagent: ${labels[0]}` : '1 subagent')
+        : `${agents.length} subagents`;
+      const title = labels.length
+        ? `Subagents running: ${labels.join(', ')}`
+        : `${agents.length} subagent(s) running`;
+      return { kind: 'is-agents', text, title };
+    }
+    const tools = Array.from(state.runningToolNames.values());
+    if (tools.length) {
+      const unique = Array.from(new Set(tools));
+      const text = unique.length === 1 ? unique[0] : `${unique[0]} +${unique.length - 1}`;
+      return { kind: 'is-tool', text: `tool: ${text}`, title: `Running: ${unique.join(', ')}` };
+    }
+    return null;
+  }
+
   function renderHeader() {
     const root = node('chat-status');
     if (!root) return;
@@ -1760,12 +1834,18 @@
       });
     }
 
+    const activity = activityBadge();
     const left = deps.h('div', { class: 'chat-head-left' },
       deps.h('span', {
         class: `badge chat-mode-badge ${mode === 'tui' ? 'is-tty' : mode === 'handoff' ? 'is-handoff' : 'is-chat'}`,
         text: mode === 'chat' ? 'chat' : mode === 'tui' ? 'terminal' : mode,
       }),
       model ? deps.h('code', { class: 'chat-model', text: model }) : null,
+      activity ? deps.h('span', {
+        class: `badge chat-activity ${activity.kind}`,
+        title: activity.title,
+        text: activity.text,
+      }) : null,
       permControl);
     if (pending > 0 && mode === 'chat') {
       left.append(deps.h('button', {

@@ -51,6 +51,44 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.chat-activity {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  max-width: 24ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel-3);
+  color: var(--muted);
+  font: 10.5px var(--mono);
+}
+.chat-activity.is-agents {
+  color: var(--blue);
+  border-color: rgba(88, 166, 255, .4);
+  background: rgba(88, 166, 255, .08);
+}
+.chat-activity.is-agents::before {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: var(--blue);
+  animation: chat-pulse 1s ease-in-out infinite;
+}
+.chat-activity.is-tool {
+  color: var(--accent);
+  border-color: rgba(126, 231, 135, .32);
+  background: rgba(126, 231, 135, .06);
+}
+@media (max-width: 520px) {
+  .chat-activity { max-width: 18ch; font-size: 10px; }
+}
 .chat-mode-badge.is-chat {
   color: var(--accent);
   border-color: rgba(126, 231, 135, .32);
@@ -141,6 +179,10 @@
 }
 .chat-timeline::-webkit-scrollbar { width: 8px; }
 .chat-timeline::-webkit-scrollbar-thumb { background: var(--border); border-radius: 8px; }
+/* A scrollable flex column must not shrink its rows.  Tall subagent/nested
+ * blocks otherwise squeeze overflow-hidden cards (tool results, code folds)
+ * into unreadable strips. */
+.chat-timeline > * { flex: 0 0 auto; }
 
 .chat-empty {
   margin: auto;
