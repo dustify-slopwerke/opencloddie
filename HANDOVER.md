@@ -9,10 +9,9 @@ the traps we hit, and the next steps.
 - **Production**: https://oc.dustify.com, container `opencloddie-opencloddie-1`,
   image `r.dustify.com/opencloddie:latest` (the 0.6.17 image
   `4b50fa27`), healthy (`/healthz` → `{"ok":true,"version":"0.6.17","mode":"web"}`).
-- **Source**: `~/src/opencloddie`, branch `main`, HEAD `a82976c`
-  (`docs: update handover for 0.6.17`); release commit `655b623`
-  (`release: opencloddie 0.6.17`), tag `v0.6.17` on both remotes (`origin`
-  Gitea and `github`).
+- **Source**: `~/src/opencloddie`, branch `main` (clean, synced with both
+  remotes); release commit `655b623` (`release: opencloddie 0.6.17`), tag
+  `v0.6.17` on both remotes (`origin` Gitea and `github`).
 - **Working tree**: clean.
 - **Release**: GitHub Release `v0.6.17` published with client, wheel and sdist;
   GHCR multi-arch (amd64/arm64) image published; Release, CI and CodeQL green.
