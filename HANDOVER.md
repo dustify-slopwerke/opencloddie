@@ -1,4 +1,4 @@
-# opencloddie handover — 2026-11-29
+# opencloddie handover — 2026-11-30
 
 This is the working handover for the current chat session. Read this before
 clearing context. It records the current deployment, what was built and fixed,
@@ -9,7 +9,8 @@ the traps we hit, and the next steps.
 - **Production**: https://oc.dustify.com, container `opencloddie-opencloddie-1`,
   image `r.dustify.com/opencloddie:latest` (the 0.6.17 image
   `4b50fa27`), healthy (`/healthz` → `{"ok":true,"version":"0.6.17","mode":"web"}`).
-- **Source**: `~/src/opencloddie`, branch `main`, release commit `655b623`
+- **Source**: `~/src/opencloddie`, branch `main`, HEAD `a82976c`
+  (`docs: update handover for 0.6.17`); release commit `655b623`
   (`release: opencloddie 0.6.17`), tag `v0.6.17` on both remotes (`origin`
   Gitea and `github`).
 - **Working tree**: clean.
@@ -111,14 +112,14 @@ That switched the session from chat to the terminal at 19:43 UTC. It was then
 switched back to chat. Nothing was lost: the same Claude conversation was
 resumed throughout. The intended meaning was this written handover document.
 Log: `/tmp/oc-handover-tui.log`. This document was included in the 0.6.13
-release and refreshed through 0.6.16 on `main`.
+release and refreshed through 0.6.17 on `main`.
 
 If you want the web chat back, use the **Chat** toggle in the web UI, or call
 the same endpoint with `{"mode":"chat","force":true}` (headers:
 `Remote-User: <user>` and `X-OpenCloddie-Client: web`). Do not repeat the
 chat→TUI call unless you actually want the terminal.
 
-## What shipped in 0.6.6 – 0.6.16
+## What shipped in 0.6.6 – 0.6.17
 
 The work in this session was the native web chat UI and its reliability.
 
@@ -182,6 +183,14 @@ The work in this session was the native web chat UI and its reliability.
   main-agent per-response usage instead of the cumulative `result.usage` that
   could show millions of tokens; subagent responses are ignored and `/clear`
   resets it. Client-side, so a runner restart is needed to pick it up.
+- **0.6.17** — Chat status rows are a live-only indicator: one row updated in
+  place, cleared on `result`/`error`/idle; replayed statuses do not resurrect
+  old pulsing rows; informational rows (rate limits, compaction, unsupported
+  blocks) no longer pulse. “Turn complete” now shows the turn's own cost summed
+  from the CLI's per-result `model_usage_since_last_result` instead of the
+  cumulative session `total_cost_usd`; the header session total is labelled as
+  such. The runner forwards the new field, so a runner restart is needed for
+  the cost change; the status-row change is web-only and live immediately.
 
 ## Key files
 
@@ -276,32 +285,26 @@ GitHub Release workflow runs on the tag and publishes GHCR + assets. See
 - `~/.claude/projects/-home-user-src-opencloddie/memory/MEMORY.md`
 - `~/.claude/projects/-home-user-src-opencloddie/memory/opencloddie-production.md`
   (deploy history, release tags, current production notes)
-- `CHANGELOG.md` (0.6.0–0.6.16 plus the Unreleased section)
+- `CHANGELOG.md` (0.6.0–0.6.17 plus the Unreleased section)
 - `docs/ARCHITECTURE.md`, `docs/API.md`, `docs/CLIENT.md`,
   `docs/CHAT-PROTOCOL.md`, `docs/TROUBLESHOOTING.md`, `docs/RELEASE.md`
 
 ## Verification snapshot
 
-- Production `0.6.16` healthy (`/healthz` → `{"ok":true,"version":"0.6.16",
-  "mode":"web"}`); served `chat.js` contains `pruneGroup` and
-  `resultRepeatsAssistant`, `chat-render.js` contains `chat-code-collapse`, and
-  `/install/opencloddie` serves a 0.6.16 client containing
-  `DEFAULT_SESSION_MEMORY_LIMIT_MB`, `opencloddie-runner-v3` and
-  `_update_context_tokens`.
+- Production `0.6.17` healthy (`/healthz` → `{"ok":true,"version":"0.6.17",
+  "mode":"web"}`); served `chat.js` contains `showLiveStatus`/`clearLiveStatus`,
+  `chat-render.js` contains `turnCost`, `chat.css` contains `.is-notice`, and
+  `/install/opencloddie` serves a 0.6.17 client.
+- Full suite: 152 passed, 2 skipped. Release, CI and CodeQL green for
+  `v0.6.17`; GitHub Release has client, wheel and sdist; GHCR multi-arch
+  (amd64/arm64) image published.
+- No JS runtime in this environment, so the UI changes were not
+  browser-verified; the served assets were checked for the new symbols.
 - Kill E2E: `test_terminal_roundtrip_and_kill` passed 60 consecutive local
   runs after the 0.6.14 fix (it used to fail within 2–6).
 - Memory cap: generated runner is `bash -n` clean and contains
   `ulimit -v 16777216`; a 3 GB allocation under a 2 GB cap fails with
   `MemoryError`; Claude Code 2.1.332 runs under the 16 GB default.
-- Full suite: 152 passed, 2 skipped; Release, CI and CodeQL green for
-  `v0.6.16`; GitHub Release has client, wheel and sdist; GHCR multi-arch
-  image published.
-- Working tree (2026-11-29): six modified files for the live status row and
-  per-turn cost fixes; `HEAD` is `927dc3e`; suite 152 passed / 2 skipped after
-  the changes; no JS runtime, so no browser verification; nothing committed or
-  deployed.
-- Container health (2026-11-29): `{"ok":true,"version":"0.6.16","mode":"web"}`
-  and `{"ok":true,"version":"0.6.16","mode":"api"}`; local client
-  `~/.local/bin/opencloddie` is 0.6.16. The current session is online in chat;
-  other sessions are omitted. The running chat runner is still the 0.6.15
-  process until it restarts.
+- Container health (2026-11-30): `{"ok":true,"version":"0.6.17","mode":"web"}`;
+  local client `~/.local/bin/opencloddie` is 0.6.17. The running chat runner is
+  still the 0.6.15 process until it restarts.
