@@ -7,22 +7,21 @@ the traps we hit, and the next steps.
 ## Current state
 
 - **Production**: https://oc.dustify.com, container `opencloddie-opencloddie-1`,
-  image `r.dustify.com/opencloddie:latest` (the 0.6.17 image
-  `4b50fa27`), healthy (`/healthz` → `{"ok":true,"version":"0.6.17","mode":"web"}`).
-- **Source**: `~/src/opencloddie`, branch `main` (clean, synced with both
-  remotes); release commit `655b623` (`release: opencloddie 0.6.17`), tag
-  `v0.6.17` on both remotes (`origin` Gitea and `github`).
+  image `r.dustify.com/opencloddie:latest` (the 0.6.18 image
+  `56ee0deb`), healthy (`/healthz` → `{"ok":true,"version":"0.6.18","mode":"web"}`).
+- **Source**: `~/src/opencloddie`, branch `main` (release commit `382e40f`,
+  `release: opencloddie 0.6.18`; docs follow-ups on top), tag `v0.6.18` on both
+  remotes (`origin` Gitea and `github`).
 - **Working tree**: clean.
-- **Release**: GitHub Release `v0.6.17` published with client, wheel and sdist;
+- **Release**: GitHub Release `v0.6.18` published with client, wheel and sdist;
   GHCR multi-arch (amd64/arm64) image published; Release, CI and CodeQL green.
 - **Compose**: `~/compose/opencloddie/compose.yml` is pinned to
   `r.dustify.com/opencloddie:latest`. Deploys retag `:latest` to the newly built
   image and recreate; the compose file does not need editing per release.
-- **Local client**: `~/.local/bin/opencloddie` is 0.6.17. The running chat
-  runner is still the 0.6.15 process until it restarts, so this session does not
-  yet emit `model_usage_since_last_result` (the per-turn cost falls back to
-  showing none) and keeps the old `ctx` behaviour; new sessions and restarted
-  runners use 0.6.17.
+- **Local client**: `~/.local/bin/opencloddie` is 0.6.18. The running chat
+  runner is still the 0.6.15 process until it restarts; the 0.6.18 changes are
+  web-only and live already, while the 0.6.17 per-turn cost and `ctx` fixes
+  still need a runner restart for this session.
 - **Session**: the current chat session; cwd `~/src/opencloddie`. Current mode
   is **chat**; chat history is preserved in the hub and permission mode is
   `auto`.
@@ -97,6 +96,28 @@ Fix:
 - Working tree was committed as `655b623`, tagged `v0.6.17`, pushed to both
   remotes, and deployed; production reports **0.6.17**.
 
+## 0.6.18 — 2026-11-30
+
+Release commit `382e40f`, tag `v0.6.18`; web-only changes:
+
+- **Header activity badge** next to the model shows active subagent
+  count/labels (including subagent output whose parent Task card is outside the
+  loaded page) or the running tool (`tool: Bash`).  It clears on tool/turn
+  completion, error, idle, new turn, handover and `/clear`, and survives session
+  tab switches.
+- **Timeline rows keep their height**: `.chat-timeline > * { flex: 0 0 auto; }`
+  stops tall subagent/nested blocks from squeezing overflow-hidden cards into
+  thin strips.
+- **Orphan tool results** (subagent output whose parent tool card is outside the
+  page) are real `<details open>` cards with a working summary, not unclickable
+  thin divs.
+
+Verification: 152 tests; production 0.6.18 healthy; the live session snapshot at
+390×844 showed the activity badge, an orphan result as a 85 px open details row,
+zero thin timeline children, no header/page overflow and no page errors.  The
+release, CI and CodeQL workflows are green; GitHub Release and GHCR multi-arch
+assets are published.
+
 ## Important: the “handover” mix-up
 
 “Handover” was interpreted as the project's chat↔TUI mode handoff, and a
@@ -111,14 +132,14 @@ That switched the session from chat to the terminal at 19:43 UTC. It was then
 switched back to chat. Nothing was lost: the same Claude conversation was
 resumed throughout. The intended meaning was this written handover document.
 Log: `/tmp/oc-handover-tui.log`. This document was included in the 0.6.13
-release and refreshed through 0.6.17 on `main`.
+release and refreshed through 0.6.18 on `main`.
 
 If you want the web chat back, use the **Chat** toggle in the web UI, or call
 the same endpoint with `{"mode":"chat","force":true}` (headers:
 `Remote-User: <user>` and `X-OpenCloddie-Client: web`). Do not repeat the
 chat→TUI call unless you actually want the terminal.
 
-## What shipped in 0.6.6 – 0.6.17
+## What shipped in 0.6.6 – 0.6.18
 
 The work in this session was the native web chat UI and its reliability.
 
@@ -190,6 +211,11 @@ The work in this session was the native web chat UI and its reliability.
   cumulative session `total_cost_usd`; the header session total is labelled as
   such. The runner forwards the new field, so a runner restart is needed for
   the cost change; the status-row change is web-only and live immediately.
+- **0.6.18** — Header activity badge (active subagent count/labels or running
+  tool) next to the model; transcript rows no longer flex-shrink into thin
+  strips when tall subagent/nested blocks are present; orphan tool results are
+  expandable `<details open>` cards instead of unclickable thin divs.  Web-only,
+  so live without a runner restart.
 
 ## Key files
 
@@ -244,21 +270,23 @@ GitHub Release workflow runs on the tag and publishes GHCR + assets. See
 
 ## Known issues / next steps
 
-- **Runner restart pending**: production and the local client are 0.6.17, but
-  this session's chat runner is still the 0.6.15 process. Restart it with the
-  controlled upgrade (delete both `~/.cache/opencloddie/runner-<sid>.sh` and
+- **Runner restart pending**: production and the local client are 0.6.18, but
+  this session's chat runner is still the 0.6.15 process.  The 0.6.18 UI changes
+  are live already; restart it with the controlled upgrade (delete both
+  `~/.cache/opencloddie/runner-<sid>.sh` and
   `~/.local/state/opencloddie/runner-<sid>.sh`, then `opencloddie run --name ...
-  --chat --no-attach`) to gain `model_usage_since_last_result` and the 0.6.16
-  `ctx` fix. The session hosting this chat cannot restart itself in-turn; use a
-  detached job or wait for the next natural restart.
+  --chat --no-attach`) to also gain the 0.6.17 `model_usage_since_last_result`
+  and `ctx` fixes.  The session hosting this chat cannot restart itself
+  in-turn; use a detached job or wait for the next natural restart.
 - **Cost estimate for gateway models**: the CLI's price table covers Anthropic
   models. Custom gateway model IDs are priced as `costBasis: "unknown"` (a
   guess), so treat per-turn $ as indicative for those models.
-- **Client versions**: the local client binary is 0.6.17 and production serves
-  0.6.17, but the running chat runner is still the 0.6.15 process until it
+- **Client versions**: the local client binary is 0.6.18 and production serves
+  0.6.18, but the running chat runner is still the 0.6.15 process until it
   restarts, so the `ctx` and per-turn cost fixes are not visible in this session
-  yet. Restart the session with `opencloddie run` to pick up 0.6.17. Other
-  sessions are out of scope for this handover.
+  yet.  The 0.6.18 web fixes are live regardless.  Restart the session with
+  `opencloddie run` to pick up the client-side 0.6.17 fixes; other sessions are
+  out of scope for this handover.
 - **Session memory cap**: default 16384 MiB, set `memory_limit_mb` in the
   client config or `OPENCLODDIE_MEMORY_LIMIT_MB`, `0` disables. Existing
   sessions pick it up on the next `opencloddie run` (runner v3 upgrade recreates
@@ -284,26 +312,30 @@ GitHub Release workflow runs on the tag and publishes GHCR + assets. See
 - `~/.claude/projects/-home-user-src-opencloddie/memory/MEMORY.md`
 - `~/.claude/projects/-home-user-src-opencloddie/memory/opencloddie-production.md`
   (deploy history, release tags, current production notes)
-- `CHANGELOG.md` (0.6.0–0.6.17 plus the Unreleased section)
+- `CHANGELOG.md` (0.6.0–0.6.18 plus the Unreleased section)
 - `docs/ARCHITECTURE.md`, `docs/API.md`, `docs/CLIENT.md`,
   `docs/CHAT-PROTOCOL.md`, `docs/TROUBLESHOOTING.md`, `docs/RELEASE.md`
 
 ## Verification snapshot
 
-- Production `0.6.17` healthy (`/healthz` → `{"ok":true,"version":"0.6.17",
-  "mode":"web"}`); served `chat.js` contains `showLiveStatus`/`clearLiveStatus`,
-  `chat-render.js` contains `turnCost`, `chat.css` contains `.is-notice`, and
-  `/install/opencloddie` serves a 0.6.17 client.
+- Production `0.6.18` healthy (`/healthz` → `{"ok":true,"version":"0.6.18",
+  "mode":"web"}`); served `chat.js` contains the activity tracking
+  (`activeSubagents`/`chat-activity`), `chat.css` contains the non-shrinking
+  timeline rule, `chat-render.js` renders orphan tool results as details, and
+  `/install/opencloddie` serves a 0.6.18 client.
 - Full suite: 152 passed, 2 skipped. Release, CI and CodeQL green for
-  `v0.6.17`; GitHub Release has client, wheel and sdist; GHCR multi-arch
+  `v0.6.18`; GitHub Release has client, wheel and sdist; GHCR multi-arch
   (amd64/arm64) image published.
-- No JS runtime in this environment, so the UI changes were not
-  browser-verified; the served assets were checked for the new symbols.
+- Browser-verified with the deployed 0.6.18 assets at 390×844 against the live
+  session snapshot: activity badge present, orphan tool result rendered as an
+  85 px open details row, no thin timeline children, no header/page overflow,
+  no page errors.  (The session's 16 GiB memory cap makes in-process Chromium
+  trap, so QA ran through a transient user service.)
 - Kill E2E: `test_terminal_roundtrip_and_kill` passed 60 consecutive local
   runs after the 0.6.14 fix (it used to fail within 2–6).
 - Memory cap: generated runner is `bash -n` clean and contains
   `ulimit -v 16777216`; a 3 GB allocation under a 2 GB cap fails with
   `MemoryError`; Claude Code 2.1.332 runs under the 16 GB default.
-- Container health (2026-11-30): `{"ok":true,"version":"0.6.17","mode":"web"}`;
-  local client `~/.local/bin/opencloddie` is 0.6.17. The running chat runner is
+- Container health (2026-11-30): `{"ok":true,"version":"0.6.18","mode":"web"}`;
+  local client `~/.local/bin/opencloddie` is 0.6.18. The running chat runner is
   still the 0.6.15 process until it restarts.
