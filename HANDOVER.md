@@ -270,6 +270,10 @@ GitHub Release workflow runs on the tag and publishes GHCR + assets. See
 
 ## Known issues / next steps
 
+- **Remote sessions after a container recreation**: sessions whose agents run on
+  other hosts may be absent from the hub until those agents reconnect or are
+  restarted.  Their stored histories and Claude transcripts are unaffected;
+  check the live session list rather than treating absence as data loss.
 - **Runner restart pending**: production and the local client are 0.6.18, but
   this session's chat runner is still the 0.6.15 process.  The 0.6.18 UI changes
   are live already; restart it with the controlled upgrade (delete both
