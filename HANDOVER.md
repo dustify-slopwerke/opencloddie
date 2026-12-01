@@ -9,31 +9,35 @@ the traps we hit, and the next steps.
 - **Production**: https://oc.dustify.com, container `opencloddie-opencloddie-1`,
   image `r.dustify.com/opencloddie:latest` (the 0.6.18 image
   `56ee0deb`), healthy (`/healthz` → `{"ok":true,"version":"0.6.18","mode":"web"}`).
-- **Source**: `~/src/opencloddie`, branch `main` (release commit `382e40f`,
-  `release: opencloddie 0.6.18`; docs follow-ups on top), tag `v0.6.18` on both
-  remotes (`origin` Gitea and `github`).
-- **Working tree**: clean after commit `ddd7267` (`feat(client): opencode CLI
-  relay support (tiers 1-2)`); **not released or deployed**.  Tier 1 + 2
+- **Source**: `~/src/opencloddie`, branch `main`.  Release commit `382e40f`
+  (`release: opencloddie 0.6.18`) is tagged `v0.6.18` on both remotes (`origin`
+  Gitea and `github`).  `main` is **ahead and not pushed**: the opencode
+  feature commit `ddd7267` plus handover/doc commits.
+- **Working tree**: clean; the opencode work is committed as `ddd7267`
+  (`feat(client): opencode CLI relay support (tiers 1-2)`), with handover/doc
+  commits on top.  **Not released or deployed.**  Tier 1 + 2
   opencode CLI support is implemented in `opencloddie/client/opencloddie`,
   `opencloddie/models.py`, `opencloddie/httpd.py`, `opencloddie/sessions.py`,
   `opencloddie/web/app.js`, `opencloddie/web/chat.css`, tests and docs (see
   below).  `docs/OPENCODE-CLIENT.md` is new; `docs/BACKLOG.md`, `HANDOVER.md`,
   `CHANGELOG.md`, `README.md` and the docs listed below were edited.
   Production remains 0.6.18.
-- **Tests**: full suite **164 passed, 2 skipped** (~98s) with the new
+- **Tests**: full suite **164 passed, 2 skipped** (~103s) with the new
   opencode unit and CLI end-to-end tests.
 - **Release**: GitHub Release `v0.6.18` published with client, wheel and sdist;
   GHCR multi-arch (amd64/arm64) image published; Release, CI and CodeQL green.
 - **Compose**: `~/compose/opencloddie/compose.yml` is pinned to
   `r.dustify.com/opencloddie:latest`. Deploys retag `:latest` to the newly built
   image and recreate; the compose file does not need editing per release.
-- **Local client**: `~/.local/bin/opencloddie` is 0.6.18. The running chat
-  runner is still the 0.6.15 process until it restarts; the 0.6.18 changes are
-  web-only and live already, while the 0.6.17 per-turn cost and `ctx` fixes
-  still need a runner restart for this session.
-- **Session**: the current chat session; cwd `~/src/opencloddie`. Current mode
+- **Local client**: `~/.local/bin/opencloddie` is 0.6.18. This session's
+  runner and agent were restarted on 2026-11-30 at 16:11 UTC and run 0.6.18
+  code (the launch file records `"version": "0.6.18"`), so the 0.6.17 per-turn
+  cost and `ctx` fixes are live here.  The earlier “still 0.6.15” note was
+  stale.  Other sessions were out of scope for that check.
+- **Session**: the current chat session; cwd `~/src/opencloddie`.  Current mode
   is **chat**; chat history is preserved in the hub and permission mode is
-  `auto`.
+  `auto`.  The user is clearing context after this handover, so the next
+  session should start from this document and `./scripts/test.sh`.
 - **Next action**: the opencode diff is reviewed, tested (`./scripts/test.sh`:
   164 passed, 2 skipped) and committed as `ddd7267`.  It is **not released or
   deployed** — `~/.local/bin/opencloddie` and production are still 0.6.18, so
@@ -410,7 +414,7 @@ The work in this session was the native web chat UI and its reliability.
 
 ```
 cd ~/src/opencloddie
-./scripts/test.sh              # 164 tests, 2 skipped; ~98s
+./scripts/test.sh              # 164 tests, 2 skipped; ~103s
 # known flaky: test_terminal_roundtrip_and_kill (tmux teardown); rerun first
 ```
 
@@ -465,23 +469,19 @@ GitHub Release workflow runs on the tag and publishes GHCR + assets. See
   other hosts may be absent from the hub until those agents reconnect or are
   restarted.  Their stored histories and Claude transcripts are unaffected;
   check the live session list rather than treating absence as data loss.
-- **Runner restart pending**: production and the local client are 0.6.18, but
-  this session's chat runner is still the 0.6.15 process.  The 0.6.18 UI changes
-  are live already; restart it with the controlled upgrade (delete both
+- **Runner version**: this session restarted on 2026-11-30 at 16:11 UTC and
+  runs the 0.6.18 client code (launch file version 0.6.18), so the 0.6.17/0.6.18
+  client-side fixes are live here.  If a future session shows stale client
+  behaviour, use the controlled upgrade: delete both
   `~/.cache/opencloddie/runner-<sid>.sh` and
   `~/.local/state/opencloddie/runner-<sid>.sh`, then `opencloddie run --name ...
-  --chat --no-attach`) to also gain the 0.6.17 `model_usage_since_last_result`
-  and `ctx` fixes.  The session hosting this chat cannot restart itself
-  in-turn; use a detached job or wait for the next natural restart.
+  --chat --no-attach`.  A session cannot restart its own hosting pane in-turn.
 - **Cost estimate for gateway models**: the CLI's price table covers Anthropic
   models. Custom gateway model IDs are priced as `costBasis: "unknown"` (a
   guess), so treat per-turn $ as indicative for those models.
-- **Client versions**: the local client binary is 0.6.18 and production serves
-  0.6.18, but the running chat runner is still the 0.6.15 process until it
-  restarts, so the `ctx` and per-turn cost fixes are not visible in this session
-  yet.  The 0.6.18 web fixes are live regardless.  Restart the session with
-  `opencloddie run` to pick up the client-side 0.6.17 fixes; other sessions are
-  out of scope for this handover.
+- **Client versions**: the local client binary is 0.6.18, production serves
+  0.6.18, and this session's runner/agent are 0.6.18, so `ctx` and per-turn cost
+  behave as released.  Other sessions are out of scope for this handover.
 - **Session memory cap**: default 16384 MiB, set `memory_limit_mb` in the
   client config or `OPENCLODDIE_MEMORY_LIMIT_MB`, `0` disables. Existing
   sessions pick it up on the next `opencloddie run` (the runner marker is v4;
@@ -541,5 +541,6 @@ GitHub Release workflow runs on the tag and publishes GHCR + assets. See
   `ulimit -v 16777216`; a 3 GB allocation under a 2 GB cap fails with
   `MemoryError`; Claude Code 2.1.332 runs under the 16 GB default.
 - Container health (2026-11-30): `{"ok":true,"version":"0.6.18","mode":"web"}`;
-  local client `~/.local/bin/opencloddie` is 0.6.18. The running chat runner is
-  still the 0.6.15 process until it restarts.
+  local client `~/.local/bin/opencloddie` is 0.6.18 and this session's runner
+  reports 0.6.18.  Working tree is clean; the opencode work is committed but
+  not released.
