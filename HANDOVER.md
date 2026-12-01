@@ -12,13 +12,14 @@ the traps we hit, and the next steps.
 - **Source**: `~/src/opencloddie`, branch `main` (release commit `382e40f`,
   `release: opencloddie 0.6.18`; docs follow-ups on top), tag `v0.6.18` on both
   remotes (`origin` Gitea and `github`).
-- **Working tree**: **not clean, not released**.  Tier 1 + 2 opencode CLI
-  support is implemented in `opencloddie/client/opencloddie`,
+- **Working tree**: clean after commit `ddd7267` (`feat(client): opencode CLI
+  relay support (tiers 1-2)`); **not released or deployed**.  Tier 1 + 2
+  opencode CLI support is implemented in `opencloddie/client/opencloddie`,
   `opencloddie/models.py`, `opencloddie/httpd.py`, `opencloddie/sessions.py`,
   `opencloddie/web/app.js`, `opencloddie/web/chat.css`, tests and docs (see
-  below).  `docs/OPENCODE-CLIENT.md` is new/untracked; `docs/BACKLOG.md`,
-  `HANDOVER.md`, `CHANGELOG.md`, `README.md` and the docs listed below were
-  edited.  Nothing is committed, released or deployed from this work.
+  below).  `docs/OPENCODE-CLIENT.md` is new; `docs/BACKLOG.md`, `HANDOVER.md`,
+  `CHANGELOG.md`, `README.md` and the docs listed below were edited.
+  Production remains 0.6.18.
 - **Tests**: full suite **164 passed, 2 skipped** (~98s) with the new
   opencode unit and CLI end-to-end tests.
 - **Release**: GitHub Release `v0.6.18` published with client, wheel and sdist;
@@ -33,11 +34,11 @@ the traps we hit, and the next steps.
 - **Session**: the current chat session; cwd `~/src/opencloddie`. Current mode
   is **chat**; chat history is preserved in the hub and permission mode is
   `auto`.
-- **Next action (fresh session)**: review the uncommitted diff, run
-  `./scripts/test.sh` (164 tests), then commit when the user asks.  The new
-  opencode code is **only in the working tree** — `~/.local/bin/opencloddie`
-  and production are still 0.6.18, so installing/releasing is a separate step.
-  Do not bump the version or deploy without an explicit request.
+- **Next action**: the opencode diff is reviewed, tested (`./scripts/test.sh`:
+  164 passed, 2 skipped) and committed as `ddd7267`.  It is **not released or
+  deployed** — `~/.local/bin/opencloddie` and production are still 0.6.18, so
+  installing/releasing is a separate step.  Do not bump the version or deploy
+  without an explicit request.
 
 ## OpenCode CLI compatibility — spec and Phase 0 (2026-11-30)
 
@@ -178,8 +179,8 @@ Full suite: **164 passed, 2 skipped**.
   detach/reattach, key revocation, project-config isolation, long turns).
 - Tier 3 (native structured chat, 15–25 days) is **not started**; it is a
   second broker behind a feature flag.
-- **Not committed, not released, not deployed.**  Next step is review, commit,
-  then a version bump/release if wanted.
+- **Committed as `ddd7267`, not released or deployed.**  Next step is a
+  version bump/release if wanted.
 
 **Backlog:** a new **Custom chat macros** item was added to
 `docs/BACKLOG.md` (saved prompts/actions such as a handover macro and
@@ -447,9 +448,9 @@ GitHub Release workflow runs on the tag and publishes GHCR + assets. See
 
 ## Known issues / next steps
 
-- **OpenCode CLI compatibility (implemented, unreleased)**: Tier 1+2 are
-  implemented and tested (164 passed).  Nothing is committed, released or
-  deployed.  Review the diff, then commit/release if wanted.  Tier 3 (native
+- **OpenCode CLI compatibility (committed, unreleased)**: Tier 1+2 are
+  implemented, tested (164 passed) and committed (`ddd7267`).  Not released or
+  deployed; next is a release if wanted.  Tier 3 (native
   web chat) is not started (15–25 days, behind a flag).  Open items: manual QA
   against real opencode 2.4.3, live approval round-trip, durable-log replay
   semantics, long-session memory, and vendoring `/openapi.json`.  The spec and
@@ -520,7 +521,7 @@ GitHub Release workflow runs on the tag and publishes GHCR + assets. See
   (`activeSubagents`/`chat-activity`), `chat.css` contains the non-shrinking
   timeline rule, `chat-render.js` renders orphan tool results as details, and
   `/install/opencloddie` serves a 0.6.18 client.
-- Working-tree verification (2026-12-01): full suite **164 passed, 2 skipped**
+- Verification (2026-12-01): full suite **164 passed, 2 skipped**
   (~100s), including the new opencode unit and CLI end-to-end tests.  The
   generated opencode config was accepted by the real opencode 2.4.3
   (`debug config` clean, `models` lists only the gateway model).  The `v0.6.18`
