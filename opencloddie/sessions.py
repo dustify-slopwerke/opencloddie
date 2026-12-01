@@ -198,6 +198,23 @@ class AgentConnection:
         if not name and not cwd and not hostname:
             return
         try:
+            # Preserve metadata written at hello time (agent id, platform and
+            # the relay client identity); a bare meta update used to drop it.
+            existing = self.hub.app.db.get_session(self.session_id) or {}
+            metadata: dict[str, Any] = {}
+            raw = existing.get("metadata")
+            if isinstance(raw, str):
+                try:
+                    raw = json.loads(raw)
+                except (TypeError, ValueError):
+                    raw = {}
+            if isinstance(raw, dict):
+                metadata.update(raw)
+            metadata["version"] = _clean_text(message.get("version"), 40)
+            for field in ("client", "client_version"):
+                value = _clean_text(message.get(field), 40)
+                if value:
+                    metadata[field] = value
             self.hub.app.db.upsert_session(
                 session_id=self.session_id,
                 user_id=self.identity.user_id,
@@ -207,7 +224,7 @@ class AgentConnection:
                 cwd=cwd,
                 model=self.identity.model,
                 agent_id=self.agent_id,
-                metadata={"version": _clean_text(message.get("version"), 40)},
+                metadata=metadata,
             )
             self.hostname = hostname or self.hostname
         except Exception:  # noqa: BLE001 - metadata is best-effort
@@ -265,6 +282,13 @@ class AgentHub:
             "version": _clean_text(hello.get("version"), 40),
             "platform": _clean_text(hello.get("platform"), 80),
             "agent": agent_id,
+            # Relay client identity.  Old clients omit it; default to claude
+            # so historical sessions keep their structured-chat behaviour.
+            "client": _clean_text(hello.get("client") or session.get("client"), 32)
+            or "claude",
+            "client_version": _clean_text(
+                hello.get("client_version") or session.get("client_version"), 40
+            ),
         }
 
         # One live connection per agent id.  Close a stale duplicate first.

@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""opencloddie - run Claude Code in a tmux session shipped to your server.
+"""opencloddie - run a coding agent in a tmux session shipped to your server.
+
+The relay client is Claude Code by default; `--client opencode` runs the
+sst/opencode 2.x terminal agent through the same gateway instead.
 
 Install:
   curl -fsSL https://your.opencloddie.host/install/opencloddie \
@@ -439,6 +442,91 @@ def find_claude_bin(cfg: dict) -> str:
     return found
 
 
+# --------------------------------------------------------------------------
+# relay clients (Claude Code, opencode CLI)
+# --------------------------------------------------------------------------
+CLIENTS = ("claude", "opencode")
+# First opencode version this client is verified against.  1.x has a different
+# config schema and is out of scope; 3.x is untested.
+OPENCODE_MIN_VERSION = "2.4.3"
+DEFAULT_OPENCODE_MAX_OUTPUT_TOKENS = 32000
+
+
+def normalize_client(value: str | None) -> str:
+    client = (value or "").strip().lower()
+    if not client:
+        return "claude"
+    if client not in CLIENTS:
+        raise SystemExit(
+            f"opencloddie: unknown client {value!r}; expected one of: "
+            + ", ".join(CLIENTS)
+        )
+    return client
+
+
+def client_label(client: str) -> str:
+    return "opencode" if normalize_client(client) == "opencode" else "Claude Code"
+
+
+def find_opencode_bin(cfg: dict) -> str:
+    configured = (cfg.get("opencode_bin") or "").strip()
+    if configured:
+        return configured
+    found = shutil.which("opencode")
+    if found:
+        return found
+    # The official installer and the standalone binary live here; the CLI is
+    # not necessarily on PATH (verified on the Phase 0 machine).
+    fallback = os.path.expanduser("~/.opencode/bin/opencode")
+    if os.path.isfile(fallback) and os.access(fallback, os.X_OK):
+        return fallback
+    raise SystemExit(
+        'opencloddie: "opencode" not found on PATH or at ~/.opencode/bin/opencode.\n'
+        "  Install opencode 2.x first, or set `opencode_bin` in the client config."
+    )
+
+
+def resolve_client_bin(cfg: dict, client: str = "claude") -> str:
+    return find_opencode_bin(cfg) if normalize_client(client) == "opencode" else find_claude_bin(cfg)
+
+
+def client_version(bin_path: str) -> str | None:
+    """Version reported by a relay client binary (`--version`)."""
+    try:
+        result = subprocess.run(
+            [bin_path, "--version"], capture_output=True, text=True, timeout=10
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    match = re.search(
+        r"(\d+\.\d+\.\d+)", (result.stdout or "") + " " + (result.stderr or "")
+    )
+    return match.group(1) if match else None
+
+
+def require_opencode_version(bin_path: str) -> str:
+    """Pin the opencode 2.x range this client was built against."""
+    version = client_version(bin_path)
+    parsed = _version_tuple(version or "")
+    if parsed is None:
+        raise SystemExit(
+            "opencloddie: could not determine `opencode --version`; "
+            f"opencode >= {OPENCODE_MIN_VERSION} (2.x) is required."
+        )
+    minimum = _version_tuple(OPENCODE_MIN_VERSION)
+    if parsed[0] != 2:
+        raise SystemExit(
+            "opencloddie: opencode 2.x is required for managed sessions "
+            f"(found {version}). 1.x is not supported."
+        )
+    if minimum is not None and parsed < minimum:
+        raise SystemExit(
+            f"opencloddie: opencode >= {OPENCODE_MIN_VERSION} is required "
+            f"(found {version})."
+        )
+    return version
+
+
 def claude_config_dir() -> str:
     return os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(
         os.path.expanduser("~"), ".claude"
@@ -665,6 +753,7 @@ def cleanup_session_files(session_id: str) -> None:
         os.path.join(cache_dir(), f"runner-{session_id}.sh"),
         os.path.join(cache_dir(), f"mcp-{session_id}.json"),
         os.path.join(cache_dir(), f"mcp-permissions-{session_id}.json"),
+        os.path.join(cache_dir(), f"opencode-{session_id}.json"),
     ]
     for path in candidates:
         try:
@@ -688,6 +777,135 @@ def gateway_env(cfg: dict, me: dict) -> dict[str, str]:
     if context:
         env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] = str(context)
     return env
+
+
+def _catalogue_entry(me: dict, model: str) -> dict:
+    models = me.get("models")
+    if isinstance(models, list):
+        for entry in models:
+            if isinstance(entry, dict) and entry.get("id") == model:
+                return entry
+    return {}
+
+
+def opencode_model(me: dict, cfg: dict) -> str:
+    return str(me.get("model") or cfg.get("model") or "deepseek-v4.1-flash")
+
+
+def opencode_mcp_server(item: dict, cfg: dict) -> dict:
+    """One opencode `mcp.servers` entry backed by the existing __mcp shim."""
+    script = os.path.realpath(__file__)
+    cfg_file = os.path.abspath(config_path())
+    return {
+        "type": "local",
+        "command": [
+            sys.executable or "python3",
+            script,
+            "__mcp",
+            "--config",
+            cfg_file,
+            "--session-id",
+            item["id"],
+            "--name",
+            item.get("name") or "",
+        ],
+        "environment": {
+            "OPENCLODDIE_CONFIG": cfg_file,
+            "OPENCLODDIE_SESSION_ID": item["id"],
+        },
+    }
+
+
+def opencode_provider_config(cfg: dict, me: dict, item: dict | None = None) -> dict:
+    """The verified opencode 2.4.3 provider config (§3.2 of the spec).
+
+    The API key is referenced through the `env` list, never embedded here.
+    """
+    model = opencode_model(me, cfg)
+    entry = _catalogue_entry(me, model)
+    context = entry.get("context_tokens") or me.get("context_tokens") or 200_000
+    output = entry.get("max_output_tokens") or DEFAULT_OPENCODE_MAX_OUTPUT_TOKENS
+    try:
+        context = int(context)
+    except (TypeError, ValueError):
+        context = 200_000
+    try:
+        output = int(output)
+    except (TypeError, ValueError):
+        output = DEFAULT_OPENCODE_MAX_OUTPUT_TOKENS
+    base = str(
+        me.get("gateway_anthropic_base_url")
+        or (norm_server(cfg["server"]).rstrip("/") + "/v1")
+    ).rstrip("/")
+    if not base.endswith("/v1"):
+        base += "/v1"
+    config = {
+        "$schema": "https://opencode.ai/config.json",
+        "model": f"opencloddie/{model}",
+        "update": "disable",
+        "share": "disabled",
+        "enabled_providers": ["opencloddie"],
+        "providers": {
+            "opencloddie": {
+                "name": "opencloddie",
+                "env": ["OPENCLODDIE_API_KEY"],
+                "package": "@opencode/ai/providers/anthropic-compatible",
+                "headers": {"x-opencloddie-client": "opencode"},
+                "settings": {"baseURL": base},
+                "models": {
+                    model: {
+                        "modelID": model,
+                        "name": str(entry.get("label") or model),
+                        "capabilities": {
+                            "tools": entry.get("tool_call", True) is not False,
+                            "input": (
+                                ["text", "image"]
+                                if entry.get("attachment", True) is not False
+                                else ["text"]
+                            ),
+                            "output": ["text"],
+                            # Must be an object, not a boolean; a boolean makes
+                            # opencode drop the provider as invalid.
+                            "reasoning": {
+                                "supported": bool(entry.get("reasoning", False))
+                            },
+                        },
+                        "limit": {"context": context, "output": output},
+                    }
+                },
+            }
+        },
+    }
+    if item is not None and me.get("messages_enabled") is not False:
+        config["mcp"] = {"servers": {"opencloddie": opencode_mcp_server(item, cfg)}}
+    return config
+
+
+def opencode_config_path(item: dict | None = None) -> str:
+    if item is None:
+        # Tier 1: an unmanaged, stable config the user can point their own
+        # opencode at.
+        return os.path.join(config_dir(), "opencode.json")
+    return os.path.join(cache_dir(), f"opencode-{item['id']}.json")
+
+
+def write_opencode_config(cfg: dict, me: dict, item: dict | None = None) -> str:
+    path = opencode_config_path(item)
+    write_json(path, opencode_provider_config(cfg, me, item), mode=0o600)
+    return path
+
+
+def opencode_env(cfg: dict, me: dict, config_file: str) -> dict[str, str]:
+    """Environment that makes opencode talk only to the opencloddie gateway."""
+    return {
+        "OPENCLODDIE_API_KEY": cfg["api_key"],
+        "OPENCODE_CONFIG": config_file,
+        # A repo's opencode.json must not outrank the injected provider/key.
+        "OPENCODE_CONFIG_PROJECT_DISABLE": "1",
+        "OPENCODE_DISABLE_MODELS_FETCH": "1",
+        "OPENCODE_DISABLE_FREE_MODELS": "1",
+        "OPENCODE_DISABLE_AUTOUPDATE": "1",
+    }
 
 
 def write_mcp_config(item: dict, cfg: dict, me: dict) -> str | None:
@@ -836,6 +1054,21 @@ def session_memory_limit_line(cfg: dict) -> str:
 
 
 def write_runner(
+    item: dict,
+    cfg: dict,
+    me: dict,
+    client_args: list[str],
+    *,
+    mode: str = "tui",
+    client: str = "claude",
+) -> str:
+    """Write the per-session pane runner for the selected relay client."""
+    if normalize_client(client) == "opencode":
+        return write_opencode_runner(item, cfg, me, client_args)
+    return write_claude_runner(item, cfg, me, client_args, mode=mode)
+
+
+def write_claude_runner(
     item: dict, cfg: dict, me: dict, claude_args: list[str], *, mode: str = "tui"
 ) -> str:
     """Write the mode supervisor that runs either the chat runner or the TUI.
@@ -927,7 +1160,7 @@ def write_runner(
 
     lines = [
         "#!/usr/bin/env bash",
-        "# opencloddie-runner-v3",
+        "# opencloddie-runner-v4",
         "set -u",
     ]
     memory_line = session_memory_limit_line(cfg)
@@ -992,13 +1225,16 @@ def write_runner(
         "done",
         "",
     ]
-    text = "\n".join(lines)
-    path = os.path.join(cache_dir(), f"runner-{item['id']}.sh")
+    return _write_runner_files(item["id"], "\n".join(lines))
+
+
+def _write_runner_files(session_id: str, text: str) -> str:
+    path = os.path.join(cache_dir(), f"runner-{session_id}.sh")
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(text)
     os.chmod(path, 0o700)
     try:
-        state_runner = os.path.join(state_dir(), f"runner-{item['id']}.sh")
+        state_runner = os.path.join(state_dir(), f"runner-{session_id}.sh")
         with open(state_runner, "w", encoding="utf-8") as fh:
             fh.write(text)
         os.chmod(state_runner, 0o700)
@@ -1007,7 +1243,102 @@ def write_runner(
     return path
 
 
-RUNNER_MARKER = "# opencloddie-runner-v3"
+def write_opencode_runner(item: dict, cfg: dict, me: dict, user_args: list[str]) -> str:
+    """Write a TUI-only pane runner that starts opencode --standalone.
+
+    opencode owns its own session store; `--continue` resumes the most recent
+    session in this directory, like `claude --continue`.  A user-supplied
+    `--continue`/`--session` wins over ours.
+    """
+    opencode_bin = find_opencode_bin(cfg)
+    require_opencode_version(opencode_bin)
+    config_file = write_opencode_config(cfg, me, item)
+    env = opencode_env(cfg, me, config_file)
+    env["OPENCLODDIE_CONFIG"] = os.path.abspath(config_path())
+    env["OPENCLODDIE_SESSION_ID"] = item["id"]
+    model = opencode_model(me, cfg)
+    paths = chat_paths(item["id"])
+    launch = {
+        "version": VERSION,
+        "session_id": item["id"],
+        "client": "opencode",
+        "client_version": client_version(opencode_bin) or "",
+        "model": model,
+        "opencode_config": config_file,
+        "user_client_args": list(user_args),
+        "cwd": item["cwd"],
+        "mode": paths["mode"],
+        "started_marker": paths["started"],
+        "memory_limit_mb": session_memory_limit_mb(cfg),
+    }
+    write_json(paths["launch"], launch, mode=0o600)
+
+    user_selects_session = any(
+        arg in ("--continue", "-c", "--session", "-s") or arg.startswith("--session=")
+        for arg in user_args
+    )
+    user_selects_model = any(
+        arg in ("--model", "-m") or arg.startswith("--model=") for arg in user_args
+    )
+    base_args = [opencode_bin, "--standalone"]
+    if not user_selects_model and model:
+        base_args += ["--model", f"opencloddie/{model}"]
+    base_args += list(user_args)
+
+    lines = [
+        "#!/usr/bin/env bash",
+        "# opencloddie-runner-v4",
+        "set -u",
+    ]
+    memory_line = session_memory_limit_line(cfg)
+    if memory_line:
+        lines.append(memory_line)
+    lines.append(f"cd -- {shlex.quote(item['cwd'])}")
+    for key in (
+        "OPENCODE_CONFIG_CONTENT",
+        "OPENCODE_CLI_CONFIG_CONTENT",
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_MODEL",
+        "ANTHROPIC_SMALL_FAST_MODEL",
+        "CLAUDE_CODE_MAX_CONTEXT_TOKENS",
+        "CLAUDE_CODE_USE_BEDROCK",
+        "CLAUDE_CODE_USE_VERTEX",
+        "CLAUDE_CODE_USE_FOUNDRY",
+    ):
+        lines.append(f"unset {key}")
+    for key, value in env.items():
+        lines.append(f"export {key}={shlex.quote(value)}")
+    lines += [
+        f"STARTED={shlex.quote(paths['started'])}",
+        "# Remember whether opencode has run in this directory; if it has, a",
+        "# restart should continue the most recent conversation.",
+        "resume=0",
+        'if [ -f "$STARTED" ]; then resume=1; fi',
+        ': > "$STARTED" 2>/dev/null || true',
+        "while :; do",
+        "  args=(",
+    ]
+    for arg in base_args:
+        lines.append(f"    {shlex.quote(arg)}")
+    lines += [
+        "  )",
+    ]
+    if not user_selects_session:
+        lines += [
+            '  if [ "$resume" -eq 1 ]; then args+=(--continue); fi',
+            "  resume=1",
+        ]
+    lines += [
+        '  "${args[@]}"',
+        "  printf '\\n[opencode exited - press Enter to restart, Ctrl-b d to detach]\\n'",
+        "  read -r || exit 0",
+        "done",
+        "",
+    ]
+    return _write_runner_files(item["id"], "\n".join(lines))
+
+
+RUNNER_MARKER = "# opencloddie-runner-v4"
 
 
 def runner_is_current(session_id: str) -> bool:
@@ -1022,42 +1353,80 @@ def start_local_session(
     cfg: dict,
     name: str,
     cwd: str,
-    claude_args: list[str],
+    client_args: list[str],
     *,
     force_new: bool,
     mode: str = "tui",
+    client: str = "claude",
 ) -> tuple[str, dict, dict]:
     if not shutil.which("tmux"):
         raise SystemExit("opencloddie: tmux is required. Install it (e.g. `apt install tmux`).")
     if not os.path.isdir(cwd):
         raise SystemExit(f"opencloddie: working directory does not exist: {cwd}")
+    client = normalize_client(client)
     mode = "chat" if mode == "chat" else "tui"
+    if client == "opencode" and mode == "chat":
+        raise SystemExit(
+            "opencloddie: structured chat is not available for opencode sessions yet.\n"
+            "  Start it in terminal mode (omit --chat), or use --client claude."
+        )
     me = api_call(cfg, "GET", "/client/me")
+    features = me.get("features") if isinstance(me.get("features"), dict) else {}
+    supported = features.get("clients")
+    if isinstance(supported, list) and client not in supported:
+        raise SystemExit(
+            f"opencloddie: this server does not support {client!r} sessions yet.\n"
+            "  Upgrade the server, then retry."
+        )
     if mode == "chat":
-        features = me.get("features") if isinstance(me.get("features"), dict) else {}
+        chat_clients = features.get("chat_clients")
+        if isinstance(chat_clients, list) and client not in chat_clients:
+            raise SystemExit(
+                f"opencloddie: this server does not support chat sessions for {client!r} yet."
+            )
         if not features.get("chat"):
             raise SystemExit(
                 "opencloddie: this server does not support chat sessions yet.\n"
                 "  Use `opencloddie run` (terminal mode) or upgrade the server, then retry."
             )
         require_chat_claude(find_claude_bin(cfg))
+    client_bin = resolve_client_bin(cfg, client)
+    if client == "opencode":
+        require_opencode_version(client_bin)
     sessions = load_sessions()
     session_id, item = find_or_create_mapping(sessions, name, cwd, force_new=force_new)
     previous_mode = item.get("mode") or read_mode(session_id, "tui")
+    previous_client = normalize_client(item.get("client"))
+    running = tmux_has(item["tmux"])
+    if item.get("client") and previous_client != client:
+        if running:
+            raise SystemExit(
+                f"opencloddie: session {item['name']!r} is already running with "
+                f"{previous_client}.\n"
+                f"  Stop it with `opencloddie stop {shlex.quote(item['name'])}` and "
+                f"recreate it with --client {client}, or use a different --name."
+            )
+        # A stopped session may be recreated with another client.  Drop the
+        # old client's conversation marker so the new one starts clean.
+        item.pop("claude_session_id", None)
+        try:
+            os.unlink(chat_paths(session_id)["started"])
+        except OSError:
+            pass
     item["name"] = name
     item["cwd"] = cwd
+    item["client"] = client
     item["model"] = me.get("model", "")
     item["mode"] = mode
-    if not item.get("claude_session_id"):
+    if client == "claude" and not item.get("claude_session_id"):
         item["claude_session_id"] = str(uuid.uuid4())
     fingerprint = hashlib.sha256(
-        f"{cfg.get('api_key','')}|{item['model']}|{me.get('context_tokens')}".encode()
+        f"{cfg.get('api_key','')}|{item['model']}|{me.get('context_tokens')}|{client}".encode()
     ).hexdigest()[:12]
-    running = tmux_has(item["tmux"])
     if running and item.get("fingerprint") and item["fingerprint"] != fingerprint:
         print(
             "opencloddie: warning: this session was started with a different API key/model.\n"
-            "  The running Claude process keeps its old environment; restart with\n"
+            f"  The running {client_label(client)} process keeps its old environment; restart with\n"
             f"  `opencloddie stop {shlex.quote(item['name'])}` and start it again to apply.",
             file=sys.stderr,
         )
@@ -1105,7 +1474,7 @@ def start_local_session(
 
     if not running:
         write_mode(session_id, mode)
-        runner = write_runner(item, cfg, me, claude_args, mode=mode)
+        runner = write_runner(item, cfg, me, client_args, mode=mode, client=client)
         result = subprocess.run(
             ["tmux", "new-session", "-d", "-s", item["tmux"], "-c", cwd, "--", "bash", runner],
             capture_output=True,
@@ -1121,7 +1490,7 @@ def start_local_session(
         # the child; do not respawn the pane (the kill signal raced).
         write_mode(session_id, mode)
         if not os.path.exists(runner_path(session_id)):
-            write_runner(item, cfg, me, claude_args, mode=mode)
+            write_runner(item, cfg, me, client_args, mode=mode, client=client)
         signal_pane_child(item["tmux"])
         # Restart the agent so it wires up the new mode immediately.
         stop_agent(item)
@@ -1130,7 +1499,8 @@ def start_local_session(
     if not me.get("opencode_key_set"):
         print(
             f"opencloddie: warning: no OpenCode key configured for {me.get('user', {}).get('username', 'this user')}.\n"
-            f"  Add one at {me.get('web_url') or cfg.get('web_url') or cfg['server']} before Claude can answer.",
+            f"  Add one at {me.get('web_url') or cfg.get('web_url') or cfg['server']} "
+            f"before {client_label(client)} can answer.",
             file=sys.stderr,
         )
     return session_id, item, me
@@ -1155,6 +1525,13 @@ def ensure_agent(cfg: dict, item: dict, *, wait: bool = True) -> bool:
     script = os.path.realpath(__file__)
     env = dict(os.environ)
     env.pop("TMUX", None)
+    client = normalize_client(item.get("client"))
+    try:
+        relay_version = client_version(resolve_client_bin(cfg, client)) or ""
+    except SystemExit:
+        # The binary may have been uninstalled; the agent still registers the
+        # session and reports the stored client identity.
+        relay_version = str(item.get("client_version") or "")
     cmd = [
         sys.executable,
         script,
@@ -1173,6 +1550,10 @@ def ensure_agent(cfg: dict, item: dict, *, wait: bool = True) -> bool:
         item.get("mode") or read_mode(item["id"], "tui"),
         "--claude-session-id",
         item.get("claude_session_id") or "",
+        "--client",
+        client,
+        "--client-version",
+        relay_version,
     ]
     log_handle = open(logfile, "ab")
     try:
@@ -1261,12 +1642,34 @@ def cmd_run(args: argparse.Namespace) -> int:
     cfg = ensure_config()
     cwd = os.path.abspath(args.cwd or os.getcwd())
     name = (args.name or os.path.basename(cwd) or "session").strip()[:60]
-    claude_args = list(args.claude_args)
-    if claude_args and claude_args[0] == "--":
-        claude_args = claude_args[1:]
+    client_args = list(args.claude_args)
+    if client_args and client_args[0] == "--":
+        client_args = client_args[1:]
     mode = _resolve_mode(args)
+    requested_client = getattr(args, "client", None)
+    if requested_client is None:
+        # No explicit --client: reuse the mapped session's client so a bare
+        # `opencloddie run` in an opencode session does not try to swap in
+        # Claude (or vice versa).
+        existing = next(
+            (
+                entry
+                for entry in load_sessions().values()
+                if entry.get("name") == name and entry.get("cwd") == cwd
+            ),
+            None,
+        )
+        client = normalize_client((existing or {}).get("client"))
+    else:
+        client = normalize_client(requested_client)
     _, item, me = start_local_session(
-        cfg, name, cwd, claude_args, force_new=args.new, mode=mode
+        cfg,
+        name,
+        cwd,
+        client_args,
+        force_new=args.new,
+        mode=mode,
+        client=client,
     )
     tmux_name = item["tmux"]
     if mode == "chat":
@@ -1314,7 +1717,10 @@ def cmd_attach(args: argparse.Namespace) -> int:
     if not tmux_has(item["tmux"]):
         raise SystemExit(f"tmux session {item['tmux']} is gone; run `opencloddie --name {item['name']}`")
     ensure_agent(cfg, item)
-    if read_mode(sid, item.get("mode") or "tui") == "chat":
+    if (
+        normalize_client(item.get("client")) == "claude"
+        and read_mode(sid, item.get("mode") or "tui") == "chat"
+    ):
         try:
             me = api_call(cfg, "GET", "/client/me", timeout=10)
         except ApiError:
@@ -1342,19 +1748,26 @@ def cmd_ls(args: argparse.Namespace) -> int:
         return 0
     local = load_sessions()
     if not sessions:
-        print("no sessions registered yet; run `opencloddie` on a machine with Claude Code")
+        print(
+            "no sessions registered yet; run `opencloddie` on a machine with "
+            "Claude Code or opencode"
+        )
         return 0
-    print(f"{'NAME':24} {'ID':20} {'MODE':5} {'ONLINE':7} {'UNREAD':7} {'MODEL':26} {'CWD':32} 'HOST'")
+    print(
+        f"{'NAME':24} {'ID':20} {'CLIENT':8} {'MODE':5} {'ONLINE':7} "
+        f"{'UNREAD':7} {'MODEL':26} {'CWD':32} 'HOST'"
+    )
     for s in sessions:
         online = "yes" if s.get("online") else "no"
         unread = int(s.get("unread") or 0)
         local_item = local.get(s.get("id")) or {}
         chat_info = s.get("chat") if isinstance(s.get("chat"), dict) else {}
         mode = local_item.get("mode") or chat_info.get("mode") or "tui"
+        client = normalize_client(local_item.get("client") or s.get("client"))
         tag = " *local" if s.get("id") in local else ""
         print(
-            f"{str(s.get('name',''))[:24]:24} {str(s.get('id','')):20} {str(mode)[:5]:5} {online:7} "
-            f"{unread:7} "
+            f"{str(s.get('name',''))[:24]:24} {str(s.get('id','')):20} {client[:8]:8} "
+            f"{str(mode)[:5]:5} {online:7} {unread:7} "
             f"{str(s.get('model',''))[:26]:26} {str(s.get('cwd',''))[:32]:32} "
             f"{str(s.get('hostname',''))[:24]}{tag}"
         )
@@ -1511,6 +1924,25 @@ def cmd_web(args: argparse.Namespace) -> int:
 def cmd_env(args: argparse.Namespace) -> int:
     cfg = ensure_config()
     me = api_call(cfg, "GET", "/client/me")
+    client = normalize_client(getattr(args, "client", None))
+    if client == "opencode":
+        opencode_bin = find_opencode_bin(cfg)
+        require_opencode_version(opencode_bin)
+        config_file = write_opencode_config(cfg, me)
+        print(f"# opencloddie: wrote opencode config to {config_file}")
+        print(f"# binary: {opencode_bin}")
+        for key in (
+            "OPENCODE_CONFIG_CONTENT",
+            "OPENCODE_CLI_CONFIG_CONTENT",
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_MODEL",
+            "ANTHROPIC_SMALL_FAST_MODEL",
+        ):
+            print(f"unset {key}")
+        for key, value in opencode_env(cfg, me, config_file).items():
+            print(f"export {key}={shlex.quote(value)}")
+        print("# The key above is a credential; keep it out of shared shells.")
+        return 0
     env = gateway_env(cfg, me)
     for key in (
         "ANTHROPIC_API_KEY",
@@ -1529,22 +1961,40 @@ def cmd_env(args: argparse.Namespace) -> int:
 def cmd_exec(args: argparse.Namespace) -> int:
     cfg = ensure_config()
     me = api_call(cfg, "GET", "/client/me")
+    client = normalize_client(getattr(args, "client", None))
+    client_args = list(args.claude_args)
+    if client_args and client_args[0] == "--":
+        client_args = client_args[1:]
     env = dict(os.environ)
     for key in (
+        "OPENCODE_CONFIG_CONTENT",
+        "OPENCODE_CLI_CONFIG_CONTENT",
         "ANTHROPIC_API_KEY",
+        "ANTHROPIC_MODEL",
+        "ANTHROPIC_SMALL_FAST_MODEL",
         "CLAUDE_CODE_MAX_CONTEXT_TOKENS",
         "CLAUDE_CODE_USE_BEDROCK",
         "CLAUDE_CODE_USE_VERTEX",
         "CLAUDE_CODE_USE_FOUNDRY",
     ):
         env.pop(key, None)
+    if client == "opencode":
+        opencode_bin = find_opencode_bin(cfg)
+        require_opencode_version(opencode_bin)
+        config_file = write_opencode_config(cfg, me)
+        env.update(opencode_env(cfg, me, config_file))
+        # --standalone keeps this one-off off the user's shared background
+        # service, matching the managed TUI runner.
+        argv = [opencode_bin, "--standalone", *client_args]
+        os.execvpe(opencode_bin, argv, env)
+        return 0
     env.update(gateway_env(cfg, me))
     model = me.get("model") or cfg.get("model")
     claude_bin = find_claude_bin(cfg)
     argv = [claude_bin]
     if model:
         argv += ["--model", model]
-    argv += list(args.claude_args)
+    argv += client_args
     os.execvpe(claude_bin, argv, env)
     return 0
 
@@ -1582,6 +2032,11 @@ def cmd_whoami(_args: argparse.Namespace) -> int:
     print(f"key:     {(me.get('key') or {}).get('name')} ({(me.get('key') or {}).get('id')})")
     print(f"model:   {me.get('model')}")
     print(f"web:     {me.get('web_url')}")
+    features = me.get("features") if isinstance(me.get("features"), dict) else {}
+    if features.get("clients"):
+        chat_clients = features.get("chat_clients") or []
+        print(f"clients: {', '.join(features['clients'])}")
+        print(f"chat:    {', '.join(chat_clients) if chat_clients else 'none'}")
     print(f"opencode key configured: {'yes' if me.get('opencode_key_set') else 'no'}")
     return 0
 
@@ -2234,15 +2689,22 @@ class Agent:
         self.ws_lock = threading.Lock()
         self.channels: dict[int, tuple[Pty, threading.Event]] = {}
         self.channels_lock = threading.Lock()
+        self.client = normalize_client(getattr(args, "client", None))
+        self.client_version = str(getattr(args, "client_version", "") or "")
+        # Structured chat is a Claude Code relay feature; an opencode session
+        # is a managed TUI only (Tier 2).
+        self.chat_enabled = self.client == "claude"
         self.features: dict[str, bool] = {
             "mouse": False,
-            "chat": True,
-            "chat_version": 1,
+            "chat": self.chat_enabled,
+            "chat_version": 1 if self.chat_enabled else 0,
         }
         self._send_warned = False
         # Structured-chat relay state.  `mode` mirrors state_dir()/mode-<sid>;
         # the runner and the agent both treat it as the source of truth.
         self.mode = getattr(args, "mode", "") or read_mode(self.session_id, "tui")
+        if not self.chat_enabled:
+            self.mode = "tui"
         self.claude_session_id = getattr(args, "claude_session_id", "") or ""
         self.chat_link: LineConn | None = None
         self.chat_link_lock = threading.Lock()
@@ -2271,7 +2733,8 @@ class Agent:
     def run(self) -> int:
         self.features["mouse"] = tmux_enable_mouse(self.tmux)
         threading.Thread(target=self._monitor, name="monitor", daemon=True).start()
-        threading.Thread(target=self._chat_supervisor, name="chat", daemon=True).start()
+        if self.chat_enabled:
+            threading.Thread(target=self._chat_supervisor, name="chat", daemon=True).start()
         backoff = 1.0
         while not self.stop_event.is_set():
             if not tmux_has(self.tmux):
@@ -2350,6 +2813,8 @@ class Agent:
                 "t": "hello",
                 "agent_id": self.agent_id,
                 "version": VERSION,
+                "client": self.client,
+                "client_version": self.client_version,
                 "hostname": socket.gethostname(),
                 "platform": sys.platform,
                 "features": self.features,
@@ -2358,6 +2823,8 @@ class Agent:
                     "name": self.name,
                     "cwd": self.cwd,
                     "mode": self.mode,
+                    "client": self.client,
+                    "client_version": self.client_version,
                     "claude_session_id": self.claude_session_id,
                 },
             }
@@ -5344,7 +5811,16 @@ def build_parser() -> argparse.ArgumentParser:
         choices=("chat", "tui"),
         help="session mode (default: tui; --chat is shorthand for --mode chat)",
     )
-    run.add_argument("claude_args", nargs=argparse.REMAINDER, help="extra args passed to claude (after --)")
+    run.add_argument(
+        "--client",
+        choices=CLIENTS,
+        default=None,
+        help=(
+            "relay client to run in tmux (default: claude, or the existing "
+            "session's client)"
+        ),
+    )
+    run.add_argument("claude_args", nargs=argparse.REMAINDER, help="extra args passed to the client (after --)")
     run.set_defaults(func=cmd_run)
 
     attach = sub.add_parser("attach", help="attach to a local session")
@@ -5380,9 +5856,21 @@ def build_parser() -> argparse.ArgumentParser:
     web.set_defaults(func=cmd_web)
 
     env = sub.add_parser("env", help="print gateway environment variables")
+    env.add_argument(
+        "--client",
+        choices=CLIENTS,
+        default="claude",
+        help="environment/config for this relay client (default: claude)",
+    )
     env.set_defaults(func=cmd_env)
 
-    execute = sub.add_parser("exec", help="run claude in this terminal through the gateway")
+    execute = sub.add_parser("exec", help="run a relay client in this terminal through the gateway")
+    execute.add_argument(
+        "--client",
+        choices=CLIENTS,
+        default="claude",
+        help="relay client to run (default: claude)",
+    )
     execute.add_argument("claude_args", nargs=argparse.REMAINDER)
     execute.set_defaults(func=cmd_exec)
 
@@ -5413,6 +5901,8 @@ def build_parser() -> argparse.ArgumentParser:
     internal.add_argument("--agent-id")
     internal.add_argument("--mode", choices=("chat", "tui"))
     internal.add_argument("--claude-session-id")
+    internal.add_argument("--client", choices=CLIENTS, default="claude")
+    internal.add_argument("--client-version", default="")
     internal.set_defaults(func=cmd_agent)
 
     mcp = sub.add_parser("__mcp", help=argparse.SUPPRESS)

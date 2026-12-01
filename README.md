@@ -43,6 +43,13 @@ are unchanged.  Chat history is stored in the server's SQLite database
 [docs/CLIENT.md](docs/CLIENT.md#structured-chat-mode) and
 [docs/CHAT-PROTOCOL.md](docs/CHAT-PROTOCOL.md).
 
+The relay is not limited to Claude Code: `opencloddie run --client opencode`
+runs the [sst/opencode](https://opencode.ai) 2.x terminal agent in tmux through
+the same gateway, web terminal and mailbox.  opencode sessions are managed
+TUIs; structured chat stays Claude-only.  See
+[docs/CLIENT.md](docs/CLIENT.md#opencode-cli-sessions) and
+[docs/OPENCODE-CLIENT.md](docs/OPENCODE-CLIENT.md).
+
 No peak/off-peak heuristics: you pick the model, per API key, in the UI.
 
 ```
@@ -57,7 +64,8 @@ No peak/off-peak heuristics: you pick the model, per API key, in the UI.
 
 ## Quick start (local, no Docker)
 
-Requires Python 3.12+, tmux (for the client), and Claude Code.
+Requires Python 3.12+, tmux (for the client), and Claude Code.  opencode 2.x
+(2.4.3+) is supported as an alternative relay via `--client opencode`.
 
 ```bash
 # 1. Server

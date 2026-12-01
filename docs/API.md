@@ -111,20 +111,28 @@ The client's bootstrap endpoint.
   "key": {"id": "k_...", "name": "laptop", "model": "deepseek-v4.1-flash"},
   "model": "deepseek-v4.1-flash",
   "context_tokens": 1000000,
-  "models": [{"id": "...", "label": "...", "context_tokens": 1000000, "note": "..."}],
+  "models": [{"id": "...", "label": "...", "context_tokens": 1000000, "note": "...",
+              "tool_call": true, "reasoning": false, "attachment": true,
+              "max_output_tokens": 32000}],
   "opencode_key_set": true,
   "messages_enabled": true,
-  "features": {"chat": true},
+  "features": {"chat": true, "clients": ["claude", "opencode"],
+               "chat_clients": ["claude"]},
   "chat": {"max_event_bytes": 262144, "max_tool_result_bytes": 65536,
            "permission_timeout_seconds": 3600, "min_claude_version": "2.1.300"},
   "gateway_base_url": "https://cloddie.example.com",
+  "gateway_anthropic_base_url": "https://cloddie.example.com/v1",
   "web_url": "https://cloddie.example.com",
   "install": {"command": "curl -fsSL .../install/opencloddie ..."}
 }
 ```
 
 `context_tokens` is `null` for models whose window is not published; the client
-then leaves Claude Code's default in place.
+then leaves Claude Code's default in place.  The optional model fields feed the
+opencode provider config; old clients ignore them.  `features.clients` lists
+relay clients the server accepts and `features.chat_clients` the ones with
+structured chat.  `gateway_anthropic_base_url` is the `settings.baseURL` for an
+opencode Anthropic-compatible provider (it includes `/v1`).
 
 ### `GET /client/sessions`
 
@@ -132,13 +140,18 @@ Owner-scoped registry:
 
 ```json
 {"ok":true,"unread_total":1,"sessions":[{
-  "id":"s_9f3a...","name":"work","hostname":"laptop",
+  "id":"s_9f3a...","name":"work","client":"claude","client_version":"2.1.332",
+  "hostname":"laptop",
   "cwd":"/home/alice/src/api","model":"deepseek-v4.1-flash",
   "online":true,"created_at":"2026-11-07T12:00:00Z",
   "last_seen_at":"2026-11-07T12:34:56Z","last_seen":"12s ago","viewers":1,
-  "unread":1
+  "unread":1,"chat":{"mode":"tui","status":"idle","pending":0,"unread":0,"last_seq":0}
 }]}
 ```
+
+`client` defaults to `"claude"` for sessions that never reported one.  For an
+opencode session `chat` is `null` (structured chat is Claude-only), which is how
+the web UI hides the Chat toggle.
 
 `unread` is the number of unread mailbox messages addressed to that session;
 `unread_total` is the sum across the caller's sessions.

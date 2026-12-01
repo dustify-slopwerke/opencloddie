@@ -190,6 +190,36 @@ class ApiTest(unittest.TestCase):
         status, _, _ = self.web_json("DELETE", f"/api/keys/{key_id}")
         self.assertEqual(status, 200)
 
+    def test_session_client_metadata_and_chat_gate(self):
+        _token, key = self.server.create_user_key(username="alice")
+        user = self.server.app.db.user_by_username("alice")
+        for sid, client in (("s_claude_meta", "claude"), ("s_opencode_meta", "opencode")):
+            self.server.app.db.upsert_session(
+                session_id=sid,
+                user_id=user["id"],
+                api_key_id=key["id"],
+                name=sid,
+                hostname="host",
+                cwd="/tmp",
+                model="m",
+                agent_id="a_" + sid,
+                metadata={"client": client, "client_version": "test-1"},
+            )
+        status, _, data = self.web_json("GET", "/api/sessions")
+        self.assertEqual(status, 200)
+        rows = {s["id"]: s for s in data["sessions"]}
+        self.assertEqual(rows["s_claude_meta"]["client"], "claude")
+        self.assertEqual(rows["s_claude_meta"]["client_version"], "test-1")
+        self.assertIsNotNone(rows["s_claude_meta"]["chat"])
+        self.assertEqual(rows["s_opencode_meta"]["client"], "opencode")
+        # Structured chat is Claude-only; both the serializer and the REST
+        # routes must refuse an opencode session.
+        self.assertIsNone(rows["s_opencode_meta"]["chat"])
+        status, _, _ = self.web_json(
+            "POST", "/api/sessions/s_opencode_meta/chat/input", body={"content": "hi"}
+        )
+        self.assertEqual(status, 409)
+
     def test_default_model_setting(self):
         status, _, data = self.web_json("PUT", "/api/settings", {"default_model": "qwen3.8-flash"})
         self.assertEqual(status, 200)
@@ -319,6 +349,17 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(me["model"], "qwen3.8-flash")
         self.assertIsNone(me["context_tokens"])  # qwen has no published window
         self.assertEqual(me["gateway_base_url"], f"http://127.0.0.1:{self.server.api_port}")
+        self.assertEqual(
+            me["gateway_anthropic_base_url"],
+            f"http://127.0.0.1:{self.server.api_port}/v1",
+        )
+        self.assertIn("opencode", me["features"]["clients"])
+        self.assertIn("claude", me["features"]["chat_clients"])
+        qwen = next(m for m in me["models"] if m["id"] == "qwen3.8-flash")
+        self.assertTrue(qwen["tool_call"])
+        self.assertFalse(qwen["reasoning"])
+        self.assertEqual(qwen["max_output_tokens"], 32000)
+        self.assertIsInstance(qwen["attachment"], bool)
         status, _, sessions = self.api_json("GET", "/client/sessions", token)
         self.assertEqual(status, 200)
         self.assertEqual(sessions["sessions"], [])

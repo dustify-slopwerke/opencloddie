@@ -95,9 +95,213 @@ class SessionMemoryLimitTest(unittest.TestCase):
         path = self.client.write_runner(item, cfg, me, [], mode="tui")
         with open(path, encoding="utf-8") as fh:
             text = fh.read()
-        self.assertIn("opencloddie-runner-v3", text)
+        self.assertIn("opencloddie-runner-v4", text)
         self.assertIn("ulimit -v 4194304 2>/dev/null || true", text)
         self.assertLess(text.index("ulimit -v"), text.index("cd --"))
+
+
+class OpenCodeClientTest(unittest.TestCase):
+    def setUp(self):
+        self.client = load_client_module()
+        self.tmp = tempfile.mkdtemp(prefix="opencloddie-opencode-")
+        self._saved = {}
+        overrides = {
+            "HOME": self.tmp,
+            "XDG_CONFIG_HOME": os.path.join(self.tmp, "config"),
+            "XDG_STATE_HOME": os.path.join(self.tmp, "state"),
+            "XDG_CACHE_HOME": os.path.join(self.tmp, "cache"),
+            "OPENCLODDIE_CONFIG": os.path.join(
+                self.tmp, "config", "opencloddie", "config.json"
+            ),
+        }
+        for key, value in overrides.items():
+            self._saved[key] = os.environ.get(key)
+            os.environ[key] = value
+        for key in ("XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"):
+            os.makedirs(os.environ[key], exist_ok=True)
+        os.makedirs(os.path.dirname(os.environ["OPENCLODDIE_CONFIG"]), exist_ok=True)
+        self.fake = os.path.join(self.tmp, "fake-opencode")
+        with open(self.fake, "w", encoding="utf-8") as fh:
+            fh.write(
+                "#!/usr/bin/env bash\n"
+                'if [ "${1:-}" = "--version" ]; then echo "opencode v2.4.3"; exit 0; fi\n'
+                "exec bash --noprofile --norc\n"
+            )
+        os.chmod(self.fake, 0o755)
+        self.cfg = {
+            "server": "https://cloddie.example.com",
+            "api_key": "ocd_sk_test",
+            "opencode_bin": self.fake,
+        }
+        self.me = {
+            "model": "test-model",
+            "context_tokens": 1_000_000,
+            "gateway_anthropic_base_url": "https://cloddie.example.com/v1",
+            "messages_enabled": True,
+            "models": [
+                {
+                    "id": "test-model",
+                    "label": "Test Model",
+                    "context_tokens": 123_456,
+                    "max_output_tokens": 4_096,
+                    "tool_call": False,
+                    "reasoning": True,
+                    "attachment": False,
+                }
+            ],
+        }
+        self.item = {
+            "id": "s_" + uuid.uuid4().hex[:12],
+            "tmux": "ocd-oc-test",
+            "cwd": self.tmp,
+            "name": "oc",
+        }
+
+    def tearDown(self):
+        for key, value in self._saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_normalize_client(self):
+        self.assertEqual(self.client.normalize_client(None), "claude")
+        self.assertEqual(self.client.normalize_client("opencode"), "opencode")
+        with self.assertRaises(SystemExit):
+            self.client.normalize_client("aider")
+
+    def test_provider_config_shape(self):
+        config = self.client.opencode_provider_config(self.cfg, self.me, self.item)
+        provider = config["providers"]["opencloddie"]
+        self.assertEqual(provider["package"], "@opencode/ai/providers/anthropic-compatible")
+        self.assertEqual(provider["settings"]["baseURL"], "https://cloddie.example.com/v1")
+        self.assertEqual(provider["env"], ["OPENCLODDIE_API_KEY"])
+        self.assertEqual(config["enabled_providers"], ["opencloddie"])
+        self.assertEqual(config["model"], "opencloddie/test-model")
+        model = provider["models"]["test-model"]
+        self.assertEqual(model["modelID"], "test-model")
+        self.assertEqual(model["limit"], {"context": 123_456, "output": 4_096})
+        self.assertEqual(
+            model["capabilities"],
+            {
+                "tools": False,
+                "input": ["text"],
+                "output": ["text"],
+                "reasoning": {"supported": True},
+            },
+        )
+        self.assertIsInstance(model["capabilities"]["reasoning"], dict)
+        self.assertNotIn("ocd_sk_test", json.dumps(config))
+        mcp = config["mcp"]["servers"]["opencloddie"]
+        self.assertEqual(mcp["type"], "local")
+        self.assertIn("__mcp", mcp["command"])
+        self.assertNotIn("ocd_sk_test", json.dumps(mcp))
+
+    def test_reasoning_is_always_an_object(self):
+        me = dict(self.me)
+        me["models"] = [{"id": "test-model", "label": "T"}]
+        model = self.client.opencode_provider_config(self.cfg, me)["providers"][
+            "opencloddie"
+        ]["models"]["test-model"]
+        self.assertEqual(model["capabilities"]["reasoning"], {"supported": False})
+
+    def test_base_url_falls_back_to_server(self):
+        me = dict(self.me)
+        me.pop("gateway_anthropic_base_url")
+        config = self.client.opencode_provider_config(self.cfg, me)
+        self.assertEqual(
+            config["providers"]["opencloddie"]["settings"]["baseURL"],
+            "https://cloddie.example.com/v1",
+        )
+
+    def test_write_config_is_private_and_per_session(self):
+        path = self.client.write_opencode_config(self.cfg, self.me, self.item)
+        self.assertEqual(
+            path,
+            os.path.join(
+                os.environ["XDG_CACHE_HOME"],
+                "opencloddie",
+                f"opencode-{self.item['id']}.json",
+            ),
+        )
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+        with open(path, encoding="utf-8") as fh:
+            self.assertEqual(json.load(fh)["model"], "opencloddie/test-model")
+
+    def test_env_only_points_at_the_gateway(self):
+        env = self.client.opencode_env(self.cfg, self.me, "/tmp/cfg.json")
+        self.assertEqual(env["OPENCODE_CONFIG"], "/tmp/cfg.json")
+        self.assertEqual(env["OPENCODE_CONFIG_PROJECT_DISABLE"], "1")
+        self.assertEqual(env["OPENCODE_DISABLE_FREE_MODELS"], "1")
+        self.assertEqual(env["OPENCLODDIE_API_KEY"], "ocd_sk_test")
+
+    def test_runner_script(self):
+        path = self.client.write_runner(
+            self.item, self.cfg, self.me, [], mode="tui", client="opencode"
+        )
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+        self.assertIn("opencloddie-runner-v4", text)
+        self.assertIn("--standalone", text)
+        self.assertIn("--model", text)
+        self.assertIn("opencloddie/test-model", text)
+        self.assertIn("OPENCODE_CONFIG_PROJECT_DISABLE=1", text)
+        self.assertIn("OPENCODE_CONFIG=", text)
+        self.assertIn("--continue", text)
+        self.assertIn("ulimit -v", text)
+        config_path = os.path.join(
+            os.environ["XDG_CACHE_HOME"],
+            "opencloddie",
+            f"opencode-{self.item['id']}.json",
+        )
+        self.assertTrue(os.path.exists(config_path))
+        self.assertEqual(os.stat(config_path).st_mode & 0o777, 0o600)
+
+    def test_user_session_flag_wins(self):
+        path = self.client.write_runner(
+            self.item,
+            self.cfg,
+            self.me,
+            ["--session", "ses_123"],
+            mode="tui",
+            client="opencode",
+        )
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+        self.assertIn("--session", text)
+        self.assertNotIn("args+=(--continue)", text)
+
+    def test_version_gate(self):
+        def fake_with_version(version):
+            path = os.path.join(self.tmp, f"oc-{version}")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(
+                    "#!/usr/bin/env bash\n"
+                    f'if [ "${{1:-}}" = "--version" ]; then echo "opencode v{version}"; exit 0; fi\n'
+                    "sleep 30\n"
+                )
+            os.chmod(path, 0o755)
+            return path
+
+        self.assertEqual(
+            self.client.require_opencode_version(fake_with_version("2.4.3")), "2.4.3"
+        )
+        for version in ("1.9.0", "2.4.2"):
+            with self.assertRaises(SystemExit):
+                self.client.require_opencode_version(fake_with_version(version))
+
+    def test_chat_is_refused_before_any_network_call(self):
+        with self.assertRaises(SystemExit):
+            self.client.start_local_session(
+                {"server": "http://127.0.0.1:1", "api_key": "k"},
+                "oc",
+                self.tmp,
+                [],
+                force_new=False,
+                mode="chat",
+                client="opencode",
+            )
 
 
 class PtyCloseTest(unittest.TestCase):
@@ -258,6 +462,110 @@ class ClientCliTest(unittest.TestCase):
         self.assertTrue(wait_for(lambda: not tmux_has(tmux_name), timeout=5))
         after = self.server.api_json("GET", "/client/sessions", self.token)[2]
         self.assertFalse(any(s["name"] == self.name for s in after["sessions"]))
+
+
+    def test_opencode_env_and_run(self):
+        api_url = f"http://127.0.0.1:{self.server.api_port}"
+        self.client("login", "--server", api_url, "--api-key", self.token)
+
+        fake = os.path.join(self.tmp, "fake-opencode")
+        with open(fake, "w", encoding="utf-8") as fh:
+            fh.write(
+                "#!/usr/bin/env bash\n"
+                'if [ "${1:-}" = "--version" ]; then echo "opencode v2.4.3"; exit 0; fi\n'
+                "exec bash --noprofile --norc\n"
+            )
+        os.chmod(fake, 0o755)
+        with open(self.config, encoding="utf-8") as fh:
+            config = json.load(fh)
+        config["opencode_bin"] = fake
+        with open(self.config, "w", encoding="utf-8") as fh:
+            json.dump(config, fh)
+
+        exported = self.client("env", "--client", "opencode")
+        self.assertIn("OPENCODE_CONFIG=", exported.stdout)
+        self.assertIn("OPENCODE_CONFIG_PROJECT_DISABLE=1", exported.stdout)
+        self.assertIn("OPENCODE_DISABLE_FREE_MODELS=1", exported.stdout)
+        self.assertIn("OPENCLODDIE_API_KEY=", exported.stdout)
+        self.assertIn("binary: " + fake, exported.stdout)
+        unmanaged = os.path.join(self.xdg, "opencloddie", "opencode.json")
+        self.assertTrue(os.path.exists(unmanaged))
+        self.assertEqual(os.stat(unmanaged).st_mode & 0o777, 0o600)
+        with open(unmanaged, encoding="utf-8") as fh:
+            payload = json.load(fh)
+        self.assertIn("providers", payload)
+        self.assertNotIn(self.token, json.dumps(payload))
+
+        started = self.client(
+            "run", "--name", self.name, "--client", "opencode", "--no-attach"
+        )
+        self.assertIn(self.name, started.stdout)
+
+        listing = self.client("ls")
+        line = next(line for line in listing.stdout.splitlines() if self.name in line)
+        self.assertIn("opencode", line)
+
+        sessions_data = self.server.api_json("GET", "/client/sessions", self.token)[2]
+        session = next(s for s in sessions_data["sessions"] if s["name"] == self.name)
+        self.assertTrue(session["online"])
+        self.assertEqual(session["client"], "opencode")
+        self.assertEqual(session["client_version"], "2.4.3")
+        # A managed opencode session is a TUI; the web must not offer chat.
+        self.assertIsNone(session["chat"])
+
+        with open(os.path.join(self.xdg, "sessions.json"), encoding="utf-8") as fh:
+            local = json.load(fh)
+        local_item = next(
+            item for item in local["sessions"].values() if item["name"] == self.name
+        )
+        self.assertEqual(local_item["client"], "opencode")
+        session_id = local_item["id"]
+        # The server must also refuse structured-chat traffic for this session,
+        # not just hide the UI toggle.
+        status, _, _ = self.server.web_json(
+            "POST",
+            f"/api/sessions/{session_id}/chat/mode",
+            body={"mode": "chat"},
+            headers={"X-OpenCloddie-Client": "web"},
+        )
+        self.assertEqual(status, 409)
+        runner_path = os.path.join(self.cache, "opencloddie", f"runner-{session_id}.sh")
+        with open(runner_path, encoding="utf-8") as fh:
+            runner = fh.read()
+        self.assertIn("--standalone", runner)
+        self.assertIn("OPENCODE_CONFIG=", runner)
+        self.assertIn("OPENCODE_CONFIG_PROJECT_DISABLE=1", runner)
+        self.assertIn("--continue", runner)
+        managed = os.path.join(
+            self.cache, "opencloddie", f"opencode-{session_id}.json"
+        )
+        self.assertTrue(os.path.exists(managed))
+        self.assertEqual(os.stat(managed).st_mode & 0o777, 0o600)
+
+        # A bare `run` (no --client) must reuse the opencode mapping, not try
+        # to swap in Claude.
+        bare = self.client("run", "--name", self.name, "--no-attach")
+        self.assertIn(self.name, bare.stdout)
+        sessions_data = self.server.api_json("GET", "/client/sessions", self.token)[2]
+        session = next(s for s in sessions_data["sessions"] if s["name"] == self.name)
+        self.assertEqual(session["client"], "opencode")
+
+        switched = self.client(
+            "run", "--name", self.name, "--client", "claude", "--no-attach",
+            check=False,
+        )
+        self.assertNotEqual(switched.returncode, 0)
+        self.assertIn("already running with opencode", switched.stderr)
+
+        refused = self.client(
+            "run", "--name", self.name + "-chat", "--client", "opencode",
+            "--chat", "--no-attach", check=False,
+        )
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("structured chat is not available", refused.stderr)
+
+        stopped = self.client("stop", self.name)
+        self.assertIn("stopped local session", stopped.stdout)
 
 
 class MailboxCliTest(unittest.TestCase):

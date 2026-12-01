@@ -68,7 +68,9 @@ Start or re-attach a session.
     --no-attach     start tmux + agent and return
     --chat          start in structured chat mode (web UI; no local TUI)
     --mode MODE     tui (default) or chat
-    -- [claude args] passed to claude on every restart
+    --client NAME   relay client: claude or opencode (default: claude, or the
+                    existing mapped session's client)
+    -- [args]       passed to the relay client on every restart
 ```
 
 Behaviour:
@@ -165,6 +167,54 @@ a file checkpoint from the replayed message UUID; "Restore files to here" runs
 `claude --resume <uuid> --rewind-files <checkpoint>` after pausing the runner,
 then resumes the chat.  It restores files, not the conversation.
 
+### opencode CLI sessions
+
+`opencloddie run --client opencode` runs the [sst/opencode](https://opencode.ai)
+2.x terminal agent in tmux through the opencloddie gateway.  It is a managed
+TUI: the session registry, web terminal, mailbox MCP and web/mobile access work
+exactly as for Claude, but structured chat is **not** available, so the web
+Chat toggle is hidden and `--chat` is refused before tmux starts.
+
+Requirements:
+
+- opencode **2.x**, at least **2.4.3**.  1.x has a different config schema and
+  is not supported.  The binary is found on `PATH`, then at
+  `~/.opencode/bin/opencode`; set `opencode_bin` in the client config to
+  override.
+- An opencloddie API key (the same one Claude uses).  The OpenCode Go key stays
+  on the server.
+
+The client writes a 0600 provider config to
+`~/.cache/opencloddie/opencode-<session>.json` and exports:
+
+```bash
+OPENCLODDIE_API_KEY=<the opencloddie key>
+OPENCODE_CONFIG=<the generated config>
+OPENCODE_CONFIG_PROJECT_DISABLE=1
+OPENCODE_DISABLE_MODELS_FETCH=1
+OPENCODE_DISABLE_FREE_MODELS=1
+OPENCODE_DISABLE_AUTOUPDATE=1
+```
+
+`OPENCODE_CONFIG_PROJECT_DISABLE=1` stops a repository's `opencode.json` from
+overriding the provider or key, and the free-model/update switches keep
+opencode from bypassing the gateway.  The generated config exposes only the
+key's model.  The tmux pane runs `opencode --standalone`, so opencode's private
+server lives and dies with the tmux session; opencode's own background service
+is not used.  Restarts use `--continue` (opencode resumes the most recent
+session in the directory); pass your own `--continue`/`--session`/`--model`
+after `--` to control it.
+
+A bare `opencloddie run` in an existing opencode session reuses the recorded
+client, so you do not have to repeat `--client opencode` every time.  Explicitly
+passing a different `--client` while that session is running is refused with a
+stop-and-recreate message; the client is never swapped inside one session.
+
+To point an **unmanaged** opencode at the gateway, use
+`eval "$(opencloddie env --client opencode)"` or
+`opencloddie exec --client opencode -- <opencode args>`.  `env` writes the
+unmanaged config to `~/.config/opencloddie/opencode.json`.
+
 ### `opencloddie attach [NAME]`
 
 Attach to a local session.  With one session and no name, attaches to it; with
@@ -175,12 +225,14 @@ several, prints the list and asks for a name.  Ensures the agent is running.
 Lists **all** sessions registered to the API key's account, from every machine:
 
 ```
-NAME                     ID                   ONLINE  UNREAD  MODEL                      CWD                              HOST
-work                     s_9f3a…               yes     2       deepseek-v4.1-flash        /home/alice/project              laptop
+NAME                     ID                   CLIENT   MODE  ONLINE  UNREAD  MODEL                      CWD                              HOST
+work                     s_9f3a…               claude   tui   yes     2       deepseek-v4.1-flash        /home/alice/project              laptop
+oc                       s_4b21…               opencode tui   yes     0       deepseek-v4.1-flash        /home/alice/other                laptop
 ```
 
 A `*local` marker identifies sessions in this machine's `sessions.json`.
-`UNREAD` is the number of unread mailbox messages addressed to that session.
+`CLIENT` is the relay client (`claude` or `opencode`).  `UNREAD` is the number
+of unread mailbox messages addressed to that session.
 
 ### `opencloddie msg TARGET TEXT...`
 
@@ -235,9 +287,10 @@ machine under the same account), asks the server to send `kill` to that agent.
 Prints the web URL and, in an interactive terminal, opens the browser.  The web
 UI is behind Authelia; you log in there normally.
 
-### `opencloddie env`
+### `opencloddie env [--client NAME]`
 
-Prints gateway environment variables for the current API key:
+Prints gateway environment variables for the current API key (default
+`--client claude`):
 
 ```bash
 export ANTHROPIC_BASE_URL=https://cloddie.example.com
@@ -251,15 +304,22 @@ export CLAUDE_CODE_MAX_CONTEXT_TOKENS=1000000
 Use with `eval "$(opencloddie env)"`.  This exposes the API key to the shell;
 prefer `opencloddie exec` or the tmux runner when possible.
 
-### `opencloddie exec [--] [claude args]`
+`--client opencode` writes `~/.config/opencloddie/opencode.json` and prints the
+`OPENCODE_*` environment instead (see “opencode CLI sessions”).
 
-Execs `claude` in the current terminal with the gateway environment, without
-tmux and without registering a web session.  Useful for one-off `-p` runs and
-for checking that the gateway works:
+### `opencloddie exec [--client NAME] [--] [args]`
+
+Execs the relay client in the current terminal with the gateway environment,
+without tmux and without registering a web session.  Useful for one-off `-p`
+runs and for checking that the gateway works:
 
 ```bash
 opencloddie exec -- -p "summarize this repo"
+opencloddie exec --client opencode -- run --auto "summarize this repo"
 ```
+
+opencode is always started with `--standalone`, so it does not touch the user's
+shared opencode service.
 
 ### `opencloddie login` / `logout` / `whoami`
 

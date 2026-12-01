@@ -174,6 +174,14 @@ well for routing/prompt-cache affinity.
 7. Wait up to 10s for the server to report the session online.
 8. Attach the local terminal with `tmux attach-session` (unless `--no-attach`).
 
+The relay client is selected with `--client claude|opencode` and persisted in
+the session mapping.  For opencode, steps 4–5 write
+`~/.cache/opencloddie/opencode-<id>.json` and run
+`opencode --standalone --model opencloddie/<model>` instead; the runner exports
+`OPENCODE_CONFIG*` and the opencloddie key, and uses `--continue` on restart.
+The agent is client-aware: only Claude sessions advertise the structured-chat
+feature, and the server rejects a chat handoff for opencode.
+
 ### Agent registration and terminal channels
 
 ```

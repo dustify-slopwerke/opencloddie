@@ -1,4 +1,4 @@
-# opencloddie handover — 2026-11-30
+# opencloddie handover — 2026-12-01
 
 This is the working handover for the current chat session. Read this before
 clearing context. It records the current deployment, what was built and fixed,
@@ -12,7 +12,15 @@ the traps we hit, and the next steps.
 - **Source**: `~/src/opencloddie`, branch `main` (release commit `382e40f`,
   `release: opencloddie 0.6.18`; docs follow-ups on top), tag `v0.6.18` on both
   remotes (`origin` Gitea and `github`).
-- **Working tree**: clean.
+- **Working tree**: **not clean, not released**.  Tier 1 + 2 opencode CLI
+  support is implemented in `opencloddie/client/opencloddie`,
+  `opencloddie/models.py`, `opencloddie/httpd.py`, `opencloddie/sessions.py`,
+  `opencloddie/web/app.js`, `opencloddie/web/chat.css`, tests and docs (see
+  below).  `docs/OPENCODE-CLIENT.md` is new/untracked; `docs/BACKLOG.md`,
+  `HANDOVER.md`, `CHANGELOG.md`, `README.md` and the docs listed below were
+  edited.  Nothing is committed, released or deployed from this work.
+- **Tests**: full suite **164 passed, 2 skipped** (~98s) with the new
+  opencode unit and CLI end-to-end tests.
 - **Release**: GitHub Release `v0.6.18` published with client, wheel and sdist;
   GHCR multi-arch (amd64/arm64) image published; Release, CI and CodeQL green.
 - **Compose**: `~/compose/opencloddie/compose.yml` is pinned to
@@ -25,6 +33,157 @@ the traps we hit, and the next steps.
 - **Session**: the current chat session; cwd `~/src/opencloddie`. Current mode
   is **chat**; chat history is preserved in the hub and permission mode is
   `auto`.
+- **Next action (fresh session)**: review the uncommitted diff, run
+  `./scripts/test.sh` (164 tests), then commit when the user asks.  The new
+  opencode code is **only in the working tree** — `~/.local/bin/opencloddie`
+  and production are still 0.6.18, so installing/releasing is a separate step.
+  Do not bump the version or deploy without an explicit request.
+
+## OpenCode CLI compatibility — spec and Phase 0 (2026-11-30)
+
+**Request:** spec out adding compatibility for the **opencode CLI**
+(`sst/opencode`), distinct from the **OpenCode Go** inference upstream that
+opencloddie already proxies.
+
+**Decisions (locked by the user):**
+
+1. Implement **all three tiers**: gateway-only config, managed TUI relay, and
+   native structured web chat.
+2. Target **opencode 2.x only**; 1.x is out of scope.
+3. Tier 2 may use **`--continue`** (per-directory resume); precise session-id
+   resume is not required for the TUI.
+
+**Deliverable:** `docs/OPENCODE-CLIENT.md` (new, untracked) — full spec with
+tier breakdown, file-level client/server work, security, test matrix, risks,
+estimates and a reproduction appendix.  **Tier 1 + 2 are now implemented**
+(unreleased); Tier 3 is not started.  See “Tier 1 + 2 implementation” below.
+
+### Phase 0 spike — completed against opencode 2.4.3
+
+The user installed the CLI at `~/.opencode/bin/opencode` (it is **not** on
+`PATH`).  Verified, not assumed:
+
+- **Config shape (2.4.3):** `providers` (plural), custom provider
+  `package: "@opencode/ai/providers/anthropic-compatible"`, `settings.baseURL`
+  ending in `/v1`, `models.<id>.modelID`, `limit.context/output`, and
+  `capabilities`.
+- **Gotcha:** `capabilities.reasoning` must be an **object**
+  (`{"supported": false}`), not a boolean.  A boolean makes opencode drop the
+  provider with `configuration normalization diagnostic ... kind=invalid` and
+  the model reports `Model unavailable`.
+- **Injection:** `OPENCODE_CONFIG=/path/config.json` works.
+  `OPENCODE_CONFIG_CONTENT` (used by the 1.x SDK) is **not** recognized by
+  2.4.3.  Source order is global dir → `OPENCODE_CONFIG` → project
+  `opencode.json`, so set `OPENCODE_CONFIG_PROJECT_DISABLE=1` to stop a repo
+  from overriding the provider/key.
+- **Force the gateway:** `enabled_providers: ["opencloddie"]` plus
+  `OPENCODE_DISABLE_FREE_MODELS=1` leaves only the gateway model in
+  `opencode models`; otherwise opencode also offers its own free models.
+- **Request shape:** `POST /v1/messages`, `x-api-key`,
+  `anthropic-version: 2023-06-01`,
+  `anthropic-beta: interleaved-thinking-2025-05-14`,
+  `User-Agent: opencode/latest/2.4.3/cli`, `system` list, 12 built-in tools,
+  `max_tokens` from the model limit.  opencode sets `x-opencode-session`
+  automatically; the gateway uses it for affinity.  One user turn sends
+  **two** upstream requests (title generation + the real turn).
+- **Live gateway:** a prompt through `settings.baseURL =
+  https://oc.dustify.com/v1` returned `gateway-ok` from OpenCode Go.  The beta
+  header and opencode User-Agent were accepted.
+- **TUI relay:** `opencode --standalone` renders in tmux under the existing
+  16 GiB `ulimit -v`; it spawns `opencode serve --stdio --port 0`, and
+  `tmux kill-session` reaps it.  `--continue` reused the same session id.
+  `--standalone` is valid for the TUI but is rejected by `opencode serve`.
+- **Mailbox MCP:** the 2.x `mcp.servers.<name>` local-server config works with
+  the existing `__mcp` shim.  opencode exposed the tools through its code-mode
+  `execute` tool and `tools.opencloddie.list_sessions({})` returned the real
+  session list.  No shim change is needed.
+- **Tier 3 server:** `opencode serve --hostname --port` uses HTTP Basic auth
+  (username `opencode`, password from `OPENCODE_PASSWORD`) and publishes
+  `/openapi.json` (520 KB, OpenAPI 3.1.0).  Verified `POST /api/session`,
+  `POST /api/session/{id}/prompt`, `GET /api/event` SSE,
+  `GET /api/session/{id}/message`, and the event sequence
+  `session.execution.started` → `session.step.*` → `session.text.*` →
+  `session.usage.updated` → `session.execution.succeeded` → `session.idle`.
+  Permissions/replies, forms, revert, interrupt and the durable session log
+  are documented in the OpenAPI and mapped in the spec.
+
+### Tier 1 + 2 implementation (done, unreleased)
+
+**Tier 1 (gateway-only config).**  `opencloddie env --client opencode` writes a
+0600 `~/.config/opencloddie/opencode.json` and prints the `OPENCODE_*` env;
+`opencloddie exec --client opencode -- ...` runs opencode with `--standalone`.
+The config shape is the verified 2.4.3 one: `providers` (plural),
+`@opencode/ai/providers/anthropic-compatible`, `settings.baseURL` ending `/v1`,
+only the key's model, `limit` from the catalogue (`max_output_tokens`, default
+32000), and `capabilities.reasoning` as an **object**.  The provider references
+`OPENCLODDIE_API_KEY` via `env`; the key is never in the JSON.
+
+**Tier 2 (managed TUI relay).**  `opencloddie run --client opencode`:
+
+- `--client` is persisted in `sessions.json`; the fingerprint includes it;
+  `ls` shows a CLIENT column.  A bare `opencloddie run` reuses the mapped
+  session's client.  Explicitly switching a running session's client is refused
+  with a stop-and-recreate message; a stopped mapping may switch and clears the
+  old conversation marker.
+- Binary resolution: `opencode_bin`, then `PATH`, then
+  `~/.opencode/bin/opencode`; version gate requires opencode 2.x >= 2.4.3.
+- A separate `write_opencode_runner` writes
+  `~/.cache/opencloddie/opencode-<sid>.json` (0600, with `mcp.servers` using
+  the existing `__mcp` shim) and a TUI-only runner:
+  `opencode --standalone --model opencloddie/<model>` with `--continue` on
+  restart; user `--continue`/`--session`/`--model` win.
+- The runner exports `OPENCODE_CONFIG`, `OPENCODE_CONFIG_PROJECT_DISABLE=1`,
+  `OPENCODE_DISABLE_MODELS_FETCH=1`, `OPENCODE_DISABLE_FREE_MODELS=1`,
+  `OPENCODE_DISABLE_AUTOUPDATE=1`, and the opencloddie key.
+- The agent sends `client`/`client_version` in hello; the server stores them in
+  `sessions.metadata` (and `_update_meta` now merges instead of overwriting).
+  `_public_session` exposes `client`/`client_version`.
+- **Structured chat remains Claude-only.**  The agent advertises
+  `features.chat=false` for opencode, the server returns `chat: null`, the web
+  Chat toggle is hidden, and `--chat --client opencode` fails before tmux.
+- Server `/client/me` adds `features.clients`, `features.chat_clients` and
+  `gateway_anthropic_base_url`; the model catalogue gains `tool_call`,
+  `reasoning`, `attachment`, `max_output_tokens`.
+- Runner marker is **v4**, so existing sessions upgrade once on next
+  `opencloddie run` (Claude session id and mode survive).
+- Web: a `tab-mode is-client` badge for non-Claude sessions; no chat toggle or
+  chat-only metrics for opencode.
+
+**Validated against the real binary** (`~/.opencode/bin/opencode` v2.4.3):
+`opencode --standalone debug config` accepts the generated file (no
+normalization diagnostics; `capabilities.reasoning` stays an object, provider
+active, `enabled_providers` becomes a provider.use allow-list) and
+`opencode --standalone models` lists only `opencloddie/deepseek-v4.1-flash`.
+This was a config-only check; no gateway request or tokens were spent.
+
+Tests added in `tests/test_client.py`: config shape/limits/capabilities, the
+reasoning-object rule, base-URL fallback, config permissions, env, runner
+generation (`--standalone`, `--continue`, user session override), version gate,
+chat refusal, and a full CLI end-to-end opencode run against the test server
+(session metadata `client=opencode`, `client_version=2.4.3`, `chat=null`).
+Full suite: **164 passed, 2 skipped**.
+
+### Remaining open items (Tier 3 / manual QA)
+
+- The live **approval round-trip** (`permission.asked` → reply → tool
+  continues) is documented but not yet exercised.
+- `GET /api/experimental/session/{id}/log` replay semantics (`after`/`follow`)
+  need confirmation; `follow=false` returned only `log.synced` in the probe.
+- Long-session memory under the 16 GiB cap (startup verified only).
+- Vendor the 2.4.3 `/openapi.json` as a test fixture before Tier 3.
+- `opencode mcp list` / `GET /api/mcp` returned no servers in the isolated
+  probe even though the config loaded and tool calls worked; treat listing as
+  lazy/UI-only and investigate only if the web UI needs it.
+- Manual matrix against real opencode 2.4.3 (models, image input, MCP tools,
+  detach/reattach, key revocation, project-config isolation, long turns).
+- Tier 3 (native structured chat, 15–25 days) is **not started**; it is a
+  second broker behind a feature flag.
+- **Not committed, not released, not deployed.**  Next step is review, commit,
+  then a version bump/release if wanted.
+
+**Backlog:** a new **Custom chat macros** item was added to
+`docs/BACKLOG.md` (saved prompts/actions such as a handover macro and
+`/clear`).
 
 ## 0.6.17 — 2026-11-30
 
@@ -227,22 +386,40 @@ The work in this session was the native web chat UI and its reliability.
 - `opencloddie/web/index.html`, `chat.css`, `style.css`.
 - `opencloddie/chat.py` — hub chat broker: event seq/dedupe, permissions,
   approvals, mode handoff, retention.
-- `opencloddie/httpd.py` — web/API listeners, auth/CSRF, chat routes.
+- `opencloddie/httpd.py` — web/API listeners, auth/CSRF, chat routes,
+  `/client/me` feature advertisement, session client metadata.
 - `opencloddie/client/opencloddie` — tmux runner, `__chat`, `__agent`, mode
-  supervisor, permission MCP shim, internal-message filter.
+  supervisor, permission MCP shim, internal-message filter; opencode binary
+  lookup, config writer, `write_opencode_runner`, `--client` CLI.
+- `opencloddie/sessions.py` — agent hello (`client`/`client_version`) and
+  metadata merge on later `meta` updates.
+- `opencloddie/models.py` — model catalogue; optional `tool_call`,
+  `reasoning`, `attachment`, `max_output_tokens`.
 - `opencloddie/db.py` — schema v4 (`chat_events`, `chat_permissions`,
   `chat_state`, `chat_inputs`, ...).
 - `tests/` — `test_chat_db.py`, `test_chat_broker.py`, `test_chat_web.py`,
   `test_chat_client_e2e.py`, `test_agent_e2e.py`, `fake_chat_claude.py`,
   `harness.py`.
+- `docs/OPENCODE-CLIENT.md` — **new, untracked** OpenCode CLI compatibility
+  spec (tiers, Phase 0 findings, client/server work, tests, reproduction
+  commands).
+- `docs/BACKLOG.md` — backlog; now includes **Custom chat macros**.
 
 ## How to run / verify
 
 ```
 cd ~/src/opencloddie
-./scripts/test.sh              # 152 tests, 2 skipped; ~95s
+./scripts/test.sh              # 164 tests, 2 skipped; ~98s
 # known flaky: test_terminal_roundtrip_and_kill (tmux teardown); rerun first
 ```
+
+OpenCode CLI Phase 0 commands (version/help, config sources, model list, live
+run, TUI-in-tmux, private `serve`) are in the Appendix of
+`docs/OPENCODE-CLIENT.md`.  The installed binary is
+`~/.opencode/bin/opencode` (not on `PATH`).  The Tier 1+2 work was validated
+with the automated suite (164 passed, 2 skipped) and against the real
+opencode 2.4.3 binary (config normalization and model list); the CLI
+integration test uses a fake opencode 2.4.3 so CI needs no binary.
 
 Production deploy (web change):
 
@@ -270,6 +447,19 @@ GitHub Release workflow runs on the tag and publishes GHCR + assets. See
 
 ## Known issues / next steps
 
+- **OpenCode CLI compatibility (implemented, unreleased)**: Tier 1+2 are
+  implemented and tested (164 passed).  Nothing is committed, released or
+  deployed.  Review the diff, then commit/release if wanted.  Tier 3 (native
+  web chat) is not started (15–25 days, behind a flag).  Open items: manual QA
+  against real opencode 2.4.3, live approval round-trip, durable-log replay
+  semantics, long-session memory, and vendoring `/openapi.json`.  The spec and
+  Phase 0 findings are in `docs/OPENCODE-CLIENT.md` (config shape,
+  `OPENCODE_CONFIG` / `OPENCODE_CONFIG_PROJECT_DISABLE`, the
+  `capabilities.reasoning` object gotcha, the live gateway result, the Tier 3
+  contract).
+- **Custom chat macros**: added to `docs/BACKLOG.md` on 2026-11-30 (saved text
+  prompts and actions such as a handover macro and `/clear`); not designed or
+  implemented.
 - **Remote sessions after a container recreation**: sessions whose agents run on
   other hosts may be absent from the hub until those agents reconnect or are
   restarted.  Their stored histories and Claude transcripts are unaffected;
@@ -293,8 +483,9 @@ GitHub Release workflow runs on the tag and publishes GHCR + assets. See
   out of scope for this handover.
 - **Session memory cap**: default 16384 MiB, set `memory_limit_mb` in the
   client config or `OPENCLODDIE_MEMORY_LIMIT_MB`, `0` disables. Existing
-  sessions pick it up on the next `opencloddie run` (runner v3 upgrade recreates
-  the session and resumes Claude). `opencloddie exec` is not capped.
+  sessions pick it up on the next `opencloddie run` (the runner marker is v4;
+  an upgrade recreates the pane and resumes Claude). `opencloddie exec` is not
+  capped.
 - **Host OOM hardening not applied**: a 2026-11-28 host OOM in another session
   was caused by a subagent Python script (no visited set) inside a `tmux-spawn-*.scope` with
   systemd's default `OOMPolicy=stop`. opencloddie was collateral. Setting
@@ -319,6 +510,8 @@ GitHub Release workflow runs on the tag and publishes GHCR + assets. See
 - `CHANGELOG.md` (0.6.0–0.6.18 plus the Unreleased section)
 - `docs/ARCHITECTURE.md`, `docs/API.md`, `docs/CLIENT.md`,
   `docs/CHAT-PROTOCOL.md`, `docs/TROUBLESHOOTING.md`, `docs/RELEASE.md`
+- `docs/OPENCODE-CLIENT.md` (OpenCode CLI compatibility spec + Phase 0
+  findings) and `docs/BACKLOG.md` (custom chat macros)
 
 ## Verification snapshot
 
@@ -327,9 +520,15 @@ GitHub Release workflow runs on the tag and publishes GHCR + assets. See
   (`activeSubagents`/`chat-activity`), `chat.css` contains the non-shrinking
   timeline rule, `chat-render.js` renders orphan tool results as details, and
   `/install/opencloddie` serves a 0.6.18 client.
-- Full suite: 152 passed, 2 skipped. Release, CI and CodeQL green for
-  `v0.6.18`; GitHub Release has client, wheel and sdist; GHCR multi-arch
-  (amd64/arm64) image published.
+- Working-tree verification (2026-12-01): full suite **164 passed, 2 skipped**
+  (~100s), including the new opencode unit and CLI end-to-end tests.  The
+  generated opencode config was accepted by the real opencode 2.4.3
+  (`debug config` clean, `models` lists only the gateway model).  The `v0.6.18`
+  release itself was verified earlier: Release, CI and CodeQL green; GitHub
+  Release has client, wheel and sdist; GHCR multi-arch (amd64/arm64) image
+  published.
+- UI change (opencode tab badge, hidden Chat toggle) is covered by the API and
+  serializer tests but was **not browser-tested**; no JS runtime was used.
 - Browser-verified with the deployed 0.6.18 assets at 390×844 against the live
   session snapshot: activity badge present, orphan tool result rendered as an
   85 px open details row, no thin timeline children, no header/page overflow,

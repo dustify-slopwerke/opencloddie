@@ -823,6 +823,8 @@
   border: 1px solid var(--border-soft);
 }
 .tab-mode.is-chat { color: var(--accent); border-color: rgba(126, 231, 135, .3); background: rgba(126, 231, 135, .07); }
+/* Relay-client badge for non-Claude sessions (e.g. opencode). */
+.tab-mode.is-client { color: var(--text); border-color: var(--border); }
 .tab-chat-unread {
   flex: none;
   width: 6px;

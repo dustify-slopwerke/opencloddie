@@ -1182,6 +1182,7 @@ function renderTabs() {
     session.hostname,
     session.cwd,
     session.model,
+    session.client || null,
     session.chat ? session.chat.mode : null,
     session.chat ? session.chat.pending : null,
     session.chat ? session.chat.unread : null,
@@ -1198,13 +1199,14 @@ function renderTabs() {
   }
   for (const session of state.sessions) {
     const chat = session.chat || null;
+    const client = session.client || 'claude';
     const chatMode = chat ? chat.mode !== 'tui' : false;
     const chatPending = chat ? Number(chat.pending || 0) : 0;
     const chatUnread = chat ? Number(chat.unread || 0) : 0;
     const tab = h('button', {
       class: `tab ${session.id === state.activeId ? 'is-active' : ''}`.trim(),
       role: 'tab',
-      title: `${session.name}\n${session.hostname || 'unknown host'} · ${session.cwd || '—'}\n${session.model || ''}`,
+      title: `${session.name}\n${session.hostname || 'unknown host'} · ${session.cwd || '—'}\n${client} · ${session.model || ''}`,
       dataset: { sessionId: session.id },
       // Activate on pointerdown so a re-render cannot eat the click; keep a
       // keyboard-only click path (detail === 0) for accessibility.
@@ -1217,6 +1219,9 @@ function renderTabs() {
     },
       h('span', { class: `dot ${session.online ? 'online' : ''}`.trim() }),
       h('span', { class: 'tab-name', text: session.name }),
+      client !== 'claude' && !chat
+        ? h('span', { class: 'tab-mode is-client', text: client, title: `Relay client: ${client}` })
+        : null,
       chat ? h('span', {
         class: `tab-mode ${chatMode ? 'is-chat' : 'is-tty'}`,
         text: chatMode ? 'chat' : 'tty',

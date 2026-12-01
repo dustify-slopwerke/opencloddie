@@ -6,6 +6,28 @@ All notable changes to opencloddie are documented here.  The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **opencode CLI relay support (Tier 1 + 2).**  `opencloddie run --client
+  opencode` starts the sst/opencode 2.x terminal agent in tmux through the
+  opencloddie gateway, with the same session registry, web terminal, and
+  mailbox MCP as Claude Code sessions.  `opencloddie env --client opencode`
+  and `exec --client opencode` generate the provider config (`providers`,
+  Anthropic-compatible
+  package, `capabilities.reasoning` as an object, only the key's model) and
+  the `OPENCODE_CONFIG*` environment.  Managed sessions pin opencode 2.x
+  (minimum 2.4.3), disable project config, free models, model fetching and
+  auto-update, and resume with `--continue`.
+- `/client/me` advertises `features.clients`, `features.chat_clients` and
+  `gateway_anthropic_base_url`; the model catalogue gains optional
+  `tool_call`, `reasoning`, `attachment` and `max_output_tokens` fields.
+- Sessions report their relay client and client version; `opencloddie ls` shows
+  a CLIENT column and the web UI badges non-Claude sessions.  Structured chat
+  stays Claude-only, so opencode sessions do not advertise or show the Chat
+  toggle.
+- Runner scripts are now v4 (a one-time supervisor upgrade for existing
+  sessions); the client config accepts `opencode_bin`.
+
 ## [0.6.18] - 2026-11-30
 
 ### Added

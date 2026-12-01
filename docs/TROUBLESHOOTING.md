@@ -178,6 +178,40 @@ and `tmux kill-session -t NAME`, then delete the remote row in the web UI.
 The session is registered by that machine's agent.  If it is offline, the agent
 there must reconnect; `stop` from any machine sends `kill` to a live agent.
 
+### opencode CLI sessions
+
+**`opencode` not found**
+The client searches `PATH`, then `~/.opencode/bin/opencode`.  Install opencode
+2.x, or set `opencode_bin` in `~/.config/opencloddie/config.json`.
+
+**`opencode 2.x is required`**
+opencode 1.x has a different config schema and is not supported.  The minimum
+tested version is 2.4.3.
+
+**opencode reports `Model unavailable` / the provider is dropped**
+The generated config must keep `capabilities.reasoning` as an object
+(`{"supported": false}`), not a boolean.  A boolean makes opencode log
+`configuration normalization diagnostic ... kind=invalid` and discard the
+provider.  Do not hand-edit the generated config; rerun `opencloddie run`.
+
+**The repo's `opencode.json` overrides the gateway**
+Managed sessions set `OPENCODE_CONFIG_PROJECT_DISABLE=1`; if you run opencode
+yourself, set it too, or copy the env from `opencloddie env --client opencode`.
+
+**Only the key's model is listed**
+That is intentional: the gateway forces the API key's model, so offering other
+models would be misleading.  Change the key's model in the web UI, then restart
+the session.
+
+**One turn makes two upstream requests**
+opencode sends a title-generation request before the real turn.  This is normal
+and is why a first turn can show a little extra usage.
+
+**“OpenCode” means two products**
+*OpenCode Go* is the inference subscription the server proxies.  *opencode* is
+the terminal agent run by `--client opencode`.  They are different; the client
+never needs the OpenCode Go key.
+
 ### Structured chat
 
 **`this server does not support chat sessions yet`**

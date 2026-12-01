@@ -761,6 +761,7 @@ class Handler(BaseHTTPRequestHandler):
             session = app.db.get_session(session_id)
             if not session or session["user_id"] != identity.user_id:
                 raise AuthError(404, "session not found", "not_found")
+            self._require_chat_client(session)
             return self._web_chat_ws(session)
 
         match = re.fullmatch(r"/api/sessions/([A-Za-z0-9_-]+)/chat", path)
@@ -771,6 +772,7 @@ class Handler(BaseHTTPRequestHandler):
             session = app.db.get_session(session_id)
             if not session or session["user_id"] != identity.user_id:
                 raise AuthError(404, "session not found", "not_found")
+            self._require_chat_client(session)
             if method in ("GET", "HEAD"):
                 query = self._query()
                 limit = _int_param(query, "limit", 200)
@@ -821,6 +823,7 @@ class Handler(BaseHTTPRequestHandler):
             session = app.db.get_session(session_id)
             if not session or session["user_id"] != identity.user_id:
                 raise AuthError(404, "session not found", "not_found")
+            self._require_chat_client(session)
             if method not in ("GET", "HEAD"):
                 raise AuthError(405, "method not allowed")
             query = self._query()
@@ -850,6 +853,7 @@ class Handler(BaseHTTPRequestHandler):
             session = app.db.get_session(session_id)
             if not session or session["user_id"] != identity.user_id:
                 raise AuthError(404, "session not found", "not_found")
+            self._require_chat_client(session)
             if action == "history" and method == "DELETE":
                 deleted = app.chat.delete_history(session_id, identity.user_id)
                 return self._send_json(200, {"ok": True, "deleted": deleted})
@@ -909,6 +913,7 @@ class Handler(BaseHTTPRequestHandler):
             session = app.db.get_session(session_id)
             if not session or session["user_id"] != identity.user_id:
                 raise AuthError(404, "session not found", "not_found")
+            self._require_chat_client(session)
             if method not in ("POST", "PUT"):
                 raise AuthError(405, "method not allowed")
             body = self._json_body()
@@ -1118,10 +1123,35 @@ class Handler(BaseHTTPRequestHandler):
             "revoked_at": row.get("revoked_at"),
         }
 
+    def _require_chat_client(self, session: dict[str, Any]) -> None:
+        """Structured chat is only implemented for the Claude relay."""
+        client = str(self._session_metadata(session).get("client") or "claude")
+        if client != "claude":
+            raise AuthError(
+                409,
+                "structured chat is only available for claude sessions",
+                "chat_unavailable",
+            )
+
+    def _session_metadata(self, session: dict[str, Any]) -> dict[str, Any]:
+        metadata = session.get("metadata")
+        if isinstance(metadata, str):
+            try:
+                metadata = json.loads(metadata)
+            except (TypeError, ValueError):
+                metadata = {}
+        return metadata if isinstance(metadata, dict) else {}
+
     def _public_session(self, session: dict[str, Any], *, unread: int = 0) -> dict[str, Any]:
         agent = self.app.hub.get_for_session(session["id"])
+        metadata = self._session_metadata(session)
+        client = str(metadata.get("client") or "claude")
+        client_version = str(metadata.get("client_version") or "")
         chat = None
-        if self.app.chat.enabled:
+        # Only Claude relay sessions have the structured chat protocol today.
+        # An opencode session is a managed TUI and must not advertise chat:
+        # the web UI hides the Chat toggle when `chat` is null.
+        if self.app.chat.enabled and client == "claude":
             state = self.app.chat.public_state(session["id"], session["user_id"])
             chat = {
                 "mode": state["mode"],
@@ -1133,6 +1163,8 @@ class Handler(BaseHTTPRequestHandler):
         return {
             "id": session["id"],
             "name": session["name"],
+            "client": client,
+            "client_version": client_version,
             "hostname": session.get("hostname") or "",
             "cwd": session.get("cwd") or "",
             "model": session.get("model") or "",
@@ -1504,7 +1536,14 @@ class Handler(BaseHTTPRequestHandler):
                     "models": app.models,
                     "opencode_key_set": bool(identity.opencode_key_enc),
                     "messages_enabled": app.messages_enabled,
-                    "features": {"chat": bool(app.chat.enabled)},
+                    "features": {
+                        "chat": bool(app.chat.enabled),
+                        # Relay clients this server knows how to register.
+                        # opencode is a managed TUI client for now; its native
+                        # structured chat is a later tier.
+                        "clients": ["claude", "opencode"],
+                        "chat_clients": ["claude"],
+                    },
                     "chat": {
                         "max_event_bytes": app.chat.max_event_bytes,
                         "max_tool_result_bytes": app.chat.max_tool_result_bytes,
@@ -1522,6 +1561,9 @@ class Handler(BaseHTTPRequestHandler):
                         ),
                     },
                     "gateway_base_url": urls["api"],
+                    # Anthropic-compatible base for the opencode provider
+                    # config (`settings.baseURL`).  It must include /v1.
+                    "gateway_anthropic_base_url": urls["api"].rstrip("/") + "/v1",
                     "web_url": urls["web"],
                     "install": {
                         "command": (
