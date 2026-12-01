@@ -6,6 +6,8 @@ All notable changes to opencloddie are documented here.  The format follows
 
 ## [Unreleased]
 
+## [0.6.22] - 2026-12-01
+
 ### Added
 
 - **Custom chat macros.**  The web chat header has a **Macros** control with a

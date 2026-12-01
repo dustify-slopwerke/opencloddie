@@ -58,7 +58,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
-VERSION = "0.6.21"
+VERSION = "0.6.22"
 APP = "opencloddie"
 USER_AGENT = f"{APP}-cli/{VERSION}"
 DEFAULT_TIMEOUT = 30
