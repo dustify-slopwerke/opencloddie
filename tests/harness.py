@@ -168,9 +168,21 @@ class FakeUpstream:
 
 
 class TestServer:
-    def __init__(self, upstream_url: str | None = None, *, models: list[dict] | None = None):
+    def __init__(
+        self,
+        upstream_url: str | None = None,
+        *,
+        models: list[dict] | None = None,
+        overrides: dict | None = None,
+    ):
         self.tmp = tempfile.mkdtemp(prefix="opencloddie-test-")
         cfg = build_default_config(dev=True)
+        if overrides:
+            for section, values in overrides.items():
+                if isinstance(values, dict) and isinstance(cfg.get(section), dict):
+                    cfg[section].update(values)
+                else:
+                    cfg[section] = values
         cfg["server"].update(
             {
                 "web_host": "127.0.0.1",

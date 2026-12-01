@@ -172,8 +172,16 @@ then resumes the chat.  It restores files, not the conversation.
 `opencloddie run --client opencode` runs the [sst/opencode](https://opencode.ai)
 2.x terminal agent in tmux through the opencloddie gateway.  It is a managed
 TUI: the session registry, web terminal, mailbox MCP and web/mobile access work
-exactly as for Claude, but structured chat is **not** available, so the web
-Chat toggle is hidden and `--chat` is refused before tmux starts.
+exactly as for Claude.
+
+Structured web chat for opencode (Tier 3) is **opt-in on the server**: add
+`"opencode"` to `chat.clients` (default `["claude"]`).  When enabled,
+`opencloddie run --chat --client opencode` runs a private `opencode serve`
+behind the web chat UI (text, reasoning and tool cards; permissions are
+auto-approved with a notice).  The web chat and the terminal are **separate
+conversations**: there is no chat↔TUI handoff, so use a different `--name` if
+you want both.  An old server that does not advertise opencode in
+`features.chat_clients` refuses chat with a clear message.
 
 Requirements:
 
@@ -209,6 +217,15 @@ A bare `opencloddie run` in an existing opencode session reuses the recorded
 client, so you do not have to repeat `--client opencode` every time.  Explicitly
 passing a different `--client` while that session is running is refused with a
 stop-and-recreate message; the client is never swapped inside one session.
+
+For the web chat backend the client starts `opencode serve` on `127.0.0.1`
+with a random `OPENCODE_PASSWORD`, creates or resumes a `ses_...` session, and
+stores its data in per-session `XDG_*` dirs under
+`~/.local/state/opencloddie/opencode-chat-<session>/`.  The private server and
+its children are killed with the session, and the stored session id lets a
+restarted runner resume the same conversation.  `/clear` starts a new opencode
+session; the web "Clear history" button is hidden because it only deletes the
+opencloddie transcript.
 
 To point an **unmanaged** opencode at the gateway, use
 `eval "$(opencloddie env --client opencode)"` or

@@ -218,6 +218,32 @@ never needs the OpenCode Go key.
 The server predates `features.chat` (0.6).  Upgrade the server, or use
 `opencloddie run` without `--chat`.
 
+**`this server does not support chat sessions for 'opencode' yet`**
+opencode web chat is opt-in.  Add `"opencode"` to `chat.clients` in the
+server's config (default `["claude"]`) and restart the server.  An older server
+without the `chat_clients` list also refuses, by design.
+
+**`opencode chat and terminal are separate conversations`**
+An opencode TUI and its private `serve` web chat do not share a conversation.
+Use a different `--name` for the chat session, or stop and recreate it in the
+other mode.  There is no in-place handoff.
+
+**`opencode serve did not become ready in time` / the server exits during startup**
+Check `~/.local/state/opencloddie/opencode-chat-<session>/serve.log` on the
+client host (mode 0600).  The runner binds a loopback port with a random
+`OPENCODE_PASSWORD`; a firewall does not apply, but an opencode startup error
+(external config, missing model, version mismatch) will.  `opencode 2.x >=
+2.4.3` is required.
+
+**An opencode tool was approved without asking**
+Tier 3 v1 auto-replies `once` to `permission.asked` and writes an
+"Auto-approved …" notice.  There is no approval UI yet; keep the server's
+`chat.clients` free of `"opencode"` if that is not acceptable.
+
+**opencode forms / images do not work in web chat**
+Not supported in v1.  Forms are cancelled with a notice and image input is
+rejected; use the TUI or Claude chat for those.
+
 **`chat requires Claude Code 2.1.300+`**
 Upgrade the client host's Claude Code.  The runner refuses older versions rather
 than guessing at stream-json fields.

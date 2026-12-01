@@ -45,8 +45,12 @@ are unchanged.  Chat history is stored in the server's SQLite database
 
 The relay is not limited to Claude Code: `opencloddie run --client opencode`
 runs the [sst/opencode](https://opencode.ai) 2.x terminal agent in tmux through
-the same gateway, web terminal and mailbox.  opencode sessions are managed
-TUIs; structured chat stays Claude-only.  See
+the same gateway, web terminal and mailbox.  Native opencode web chat (Tier 3)
+is available behind the server's disabled-by-default `chat.clients` flag:
+`opencloddie run --chat --client opencode` drives a private `opencode serve`
+and supports streaming text, reasoning and tool cards (no approvals UI, images,
+usage or rewind yet; permissions are auto-approved with a notice).  Its web
+chat and TUI are separate conversations.  See
 [docs/CLIENT.md](docs/CLIENT.md#opencode-cli-sessions) and
 [docs/OPENCODE-CLIENT.md](docs/OPENCODE-CLIENT.md).
 
@@ -116,7 +120,7 @@ sdist, and the standalone client script.
 docker run -d --name opencloddie \
   -p 127.0.0.1:8787:8787 -p 127.0.0.1:8788:8788 \
   -v opencloddie-data:/data \
-  ghcr.io/dustify-slopwerke/opencloddie:0.6.20
+  ghcr.io/dustify-slopwerke/opencloddie:0.6.21
 
 # Or build the checked-out source
 docker compose up -d --build
@@ -129,7 +133,7 @@ Wheel (server; the client is downloaded from a running server):
 
 ```bash
 python3 -m pip install \
-  https://github.com/dustify-slopwerke/opencloddie/releases/download/v0.6.20/opencloddie-0.6.20-py3-none-any.whl
+  https://github.com/dustify-slopwerke/opencloddie/releases/download/v0.6.21/opencloddie-0.6.21-py3-none-any.whl
 opencloddie-server init
 opencloddie-server run
 ```
@@ -278,7 +282,7 @@ docs/                        architecture, API, client, security, dev, ops
 
 ## Status
 
-v0.6.20.  The server is pure Python standard library; the only runtime
+v0.6.21.  The server is pure Python standard library; the only runtime
 requirements are Python 3.12 (server and client) and tmux/Claude Code on the
 client.  The API is a streaming pass-through — it does not translate message
 formats, so any model OpenCode Go exposes through its Anthropic endpoint works

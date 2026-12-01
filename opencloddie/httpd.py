@@ -1124,14 +1124,23 @@ class Handler(BaseHTTPRequestHandler):
         }
 
     def _require_chat_client(self, session: dict[str, Any]) -> None:
-        """Structured chat is only implemented for the Claude relay."""
+        """Allow configured chat clients; opencode must be in chat mode."""
         client = str(self._session_metadata(session).get("client") or "claude")
-        if client != "claude":
+        if client not in self.app.chat.clients:
             raise AuthError(
                 409,
-                "structured chat is only available for claude sessions",
+                f"structured chat is not enabled for {client} sessions",
                 "chat_unavailable",
             )
+        if client != "claude":
+            state = self.app.db.chat_state_get(session["id"]) or {}
+            mode = str(state.get("mode") or "tui")
+            if mode == "tui":
+                raise AuthError(
+                    409,
+                    "this session is not in structured chat mode",
+                    "chat_unavailable",
+                )
 
     def _session_metadata(self, session: dict[str, Any]) -> dict[str, Any]:
         metadata = session.get("metadata")
@@ -1148,18 +1157,21 @@ class Handler(BaseHTTPRequestHandler):
         client = str(metadata.get("client") or "claude")
         client_version = str(metadata.get("client_version") or "")
         chat = None
-        # Only Claude relay sessions have the structured chat protocol today.
-        # An opencode session is a managed TUI and must not advertise chat:
-        # the web UI hides the Chat toggle when `chat` is null.
-        if self.app.chat.enabled and client == "claude":
+        # Claude always advertises chat so a TUI session can be handed off.
+        # opencode's TUI and web chat are separate conversations, so its
+        # session advertises chat only while the private chat backend is the
+        # selected mode (the persisted chat_state seeded by the agent hello).
+        if self.app.chat.enabled and client in self.app.chat.clients:
             state = self.app.chat.public_state(session["id"], session["user_id"])
-            chat = {
-                "mode": state["mode"],
-                "status": state["status"],
-                "pending": state["pending_count"],
-                "unread": state["unread"],
-                "last_seq": state["last_seq"],
-            }
+            if client == "claude" or state["mode"] != "tui":
+                chat = {
+                    "mode": state["mode"],
+                    "status": state["status"],
+                    "pending": state["pending_count"],
+                    "unread": state["unread"],
+                    "last_seq": state["last_seq"],
+                    "handoff": client == "claude",
+                }
         return {
             "id": session["id"],
             "name": session["name"],
@@ -1539,10 +1551,10 @@ class Handler(BaseHTTPRequestHandler):
                     "features": {
                         "chat": bool(app.chat.enabled),
                         # Relay clients this server knows how to register.
-                        # opencode is a managed TUI client for now; its native
-                        # structured chat is a later tier.
+                        # chat_clients is operator-controlled (`chat.clients`);
+                        # opencode's native chat is opt-in.
                         "clients": ["claude", "opencode"],
-                        "chat_clients": ["claude"],
+                        "chat_clients": list(app.chat.clients),
                     },
                     "chat": {
                         "max_event_bytes": app.chat.max_event_bytes,
@@ -1559,6 +1571,7 @@ class Handler(BaseHTTPRequestHandler):
                         "min_claude_version": (app.cfg.get("chat") or {}).get(
                             "min_claude_version", "2.1.300"
                         ),
+                        "min_opencode_version": "2.4.3",
                     },
                     "gateway_base_url": urls["api"],
                     # Anthropic-compatible base for the opencode provider

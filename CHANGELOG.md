@@ -6,6 +6,44 @@ All notable changes to opencloddie are documented here.  The format follows
 
 ## [Unreleased]
 
+## [0.6.21] - 2026-12-01
+
+### Added
+
+- **opencode native structured chat (Tier 3, v1).**  With `"opencode"` added to
+  the server's `chat.clients` (default `["claude"]`), `opencloddie run --chat
+  --client opencode` drives a private loopback `opencode serve`, creates or
+  resumes a `ses_...` session, and normalizes `/api/event` SSE into the
+  existing chat UI: streaming text and reasoning, tool cards and results,
+  `/clear`, interrupt, and durable notices.  `permission.asked` is
+  auto-approved (`once`) with a notice; unsupported forms are cancelled;
+  image input is rejected.  The private server uses a random
+  `OPENCODE_PASSWORD`, per-session `XDG_*` data dirs and dies with the session.
+  opencode's web chat and TUI are separate conversations (no handoff), and
+  v1 has no approvals/forms/images/usage UI or rewind.  There is also no
+  durable-log gap replay: opencode's experimental session log only emits
+  `log.synced` under `opencode serve` because the CLI runs the event bus
+  without persistence, so the runner uses `/api/event` and message history
+  instead.  The 2.4.3 `/openapi.json` is vendored as a test fixture.
+- The event protocol gains the `notice` kind, `client_session_id` as an alias
+  for the relay conversation id, and `handoff`/capability flags on the session
+  chat summary.
+
+### Fixed
+
+- The web composer no longer offers image attachments for opencode chat
+  sessions.  The attach control and file input are hidden/disabled for
+  non-Claude clients and pasted or dropped images are rejected with a toast,
+  matching the runner's text-only input.  Previously the visible “+ Image”
+  button led to a `CHAT ERROR: opencode chat currently supports text only`.
+- Stopping an idle opencode chat session no longer blocks in the SSE shutdown.
+  `OpencodeClient.stream()` returns the raw socket and `shutdown_stream()`
+  shuts it down before the response is closed, so a reader blocked in
+  `read1()` cannot hold the close path (previously shutdown waited for the
+  next heartbeat, or forever on a silent stream).  Adds
+  `StreamShutdownTest`; the E2E no longer leaks a runner/`opencode serve`/pty
+  process tree per run.
+
 ## [0.6.20] - 2026-12-01
 
 ### Fixed

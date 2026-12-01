@@ -291,8 +291,11 @@ class OpenCodeClientTest(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 self.client.require_opencode_version(fake_with_version(version))
 
-    def test_chat_is_refused_before_any_network_call(self):
-        with self.assertRaises(SystemExit):
+    def test_chat_client_gate_comes_from_the_server(self):
+        # opencode chat is opt-in on the server (`chat.clients`), so unlike the
+        # old hard refusal this check needs `/client/me`.  An unreachable
+        # server surfaces the network error instead of a binary-side refusal.
+        with self.assertRaises(self.client.ApiError):
             self.client.start_local_session(
                 {"server": "http://127.0.0.1:1", "api_key": "k"},
                 "oc",
@@ -574,7 +577,7 @@ class ClientCliTest(unittest.TestCase):
             "--chat", "--no-attach", check=False,
         )
         self.assertNotEqual(refused.returncode, 0)
-        self.assertIn("structured chat is not available", refused.stderr)
+        self.assertIn("does not support chat sessions for 'opencode'", refused.stderr)
 
         stopped = self.client("stop", self.name)
         self.assertIn("stopped local session", stopped.stdout)

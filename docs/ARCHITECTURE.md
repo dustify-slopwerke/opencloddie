@@ -179,8 +179,12 @@ the session mapping.  For opencode, steps 4–5 write
 `~/.cache/opencloddie/opencode-<id>.json` and run
 `opencode --standalone --model opencloddie/<model>` instead; the runner exports
 `OPENCODE_CONFIG*` and the opencloddie key, and uses `--continue` on restart.
-The agent is client-aware: only Claude sessions advertise the structured-chat
-feature, and the server rejects a chat handoff for opencode.
+When the server enables opencode in `chat.clients`, the opencode supervisor's
+chat branch runs `__chat`, which dispatches to `OpenCodeChatRunner` based on the
+launch file.  That runner owns a private loopback `opencode serve` and never
+starts the TUI.  The agent advertises `features.chat` for an opencode session
+only in chat mode; the server rejects a chat handoff for opencode because its
+TUI and web chat are separate conversations.
 
 ### Agent registration and terminal channels
 
@@ -242,18 +246,30 @@ browser ── WS /api/sessions/<id>/chat/ws ── hub (opencloddie/chat.py)
                                     WS /agent/ws (existing)
                                                │
 client: __agent ◄── unix socket ──► __chat (inside tmux)
-                                          │ stdin/stdout JSONL
-                                          ▼
-                                     claude -p stream-json
-                                          └── permission MCP server
+                                          │
+                        ┌─────────────────┴──────────────────┐
+                        │ Claude backend                     │ opencode backend
+                        ▼                                    ▼
+                  claude -p stream-json              opencode serve (127.0.0.1)
+                        └── permission MCP server           ├── POST /api/session
+                                                            ├── GET /api/event (SSE)
+                                                            └── permission/form replies
 ```
 
 - The generated runner is a **mode supervisor**.  `state_dir()/mode-<sid>` says
   `chat` or `tui`; `tmux respawn-pane -k` switches modes without losing the tmux
   session or the agent connection.
-- `__chat` owns the Claude child: it reads stdout JSONL, normalizes durable
-  events into a local ring, forwards them over the socket, writes user input to
-  stdin, and services the permission-prompt MCP tool.
+- `__chat` dispatches on the launch file's client.  For Claude it owns the
+  child: it reads stdout JSONL, normalizes durable events into a local ring,
+  forwards them over the socket, writes user input to stdin, and services the
+  permission-prompt MCP tool.  For opencode, `OpenCodeChatRunner` starts a
+  private `opencode serve` on loopback (random `OPENCODE_PASSWORD`, isolated
+  per-session `XDG_*` dirs), creates/resumes a `ses_...` session, and maps
+  `/api/event` SSE text/reasoning/tool/permission/form events onto the same
+  durable kinds.  It auto-approves `permission.asked` (`once`) with a `notice`,
+  cancels unsupported forms, and kills the server's process group with the
+  session.  opencode v1 has no approvals/forms/images/usage/rewind UI or
+  chat↔TUI handoff.
 - `__agent` remains the only hub client.  It relays `chat_*` frames over the
   existing WebSocket and forwards hub commands to the socket.
 - The hub assigns the durable `seq`, dedupes by `event_id`, stores normalized
@@ -266,6 +282,10 @@ client: __agent ◄── unix socket ──► __chat (inside tmux)
 - Chat history is plaintext in the same SQLite database.  This is a deliberate
   new privacy surface; `chat.retention_days` and the delete-history action are
   the controls.  Claude's own transcript on the client host is separate.
+- `chat.clients` (default `["claude"]`) selects which relay clients may use
+  structured chat; add `"opencode"` to enable Tier 3.  The same list drives
+  `/client/me.features.chat_clients`, the chat route gate and the session
+  serializer.
 - The `chat` config block controls enablement (`enabled`), persistence
   (`persist`; false = live streaming only), retention, per-session event cap,
   event/tool-result/input byte caps, image limits (`max_image_bytes`,

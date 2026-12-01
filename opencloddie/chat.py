@@ -53,6 +53,14 @@ class ChatBroker:
         cfg = app.cfg.get("chat") or {}
         self.cfg = cfg
         self.enabled = bool(cfg.get("enabled", True))
+        clients = cfg.get("clients") or ["claude"]
+        if isinstance(clients, str):
+            clients = [clients]
+        self.clients = [
+            str(value).strip().lower()
+            for value in clients
+            if isinstance(value, str) and value.strip()
+        ] or ["claude"]
         self.persist = bool(cfg.get("persist", True))
         self.max_event_bytes = int(cfg.get("max_event_bytes") or 256 * 1024)
         self.max_tool_result_bytes = int(
@@ -103,7 +111,10 @@ class ChatBroker:
             "mode": row.get("mode") or "tui",
             "status": row.get("status") or "offline",
             "run_id": row.get("run_id") or "",
+            # The relay conversation id.  For Claude it is the CLI session id;
+            # for opencode it is the private server's `ses_...` id.
             "claude_session_id": row.get("claude_session_id") or "",
+            "client_session_id": row.get("claude_session_id") or "",
             "model": row.get("model") or "",
             "permission_mode": row.get("permission_mode") or "default",
             "turn_id": row.get("turn_id") or "",
@@ -266,7 +277,11 @@ class ChatBroker:
         self.app.db.chat_state_upsert(
             session_id,
             run_id=str(message.get("run_id") or ""),
-            claude_session_id=str(message.get("claude_session_id") or ""),
+            claude_session_id=str(
+                message.get("client_session_id")
+                or message.get("claude_session_id")
+                or ""
+            ),
             model=str(message.get("model") or ""),
             permission_mode=str(message.get("permission_mode") or "default"),
             status=str(message.get("status") or "idle"),
@@ -490,6 +505,13 @@ class ChatBroker:
         for key in ("status", "turn_id", "model", "permission_mode", "claude_session_id"):
             if message.get(key) is not None:
                 fields[key] = message[key]
+        if (
+            message.get("client_session_id") is not None
+            and message.get("claude_session_id") is None
+        ):
+            # Generic alias for non-Claude relay clients; the column keeps its
+            # historical name so no schema migration is needed.
+            fields["claude_session_id"] = message["client_session_id"]
         if message.get("cost_usd") is not None:
             fields["cost_usd"] = float(message["cost_usd"])
         if isinstance(usage, dict):
@@ -720,6 +742,13 @@ class ChatBroker:
             raise ChatError(404, "session not found", "not_found")
         return row
 
+    def _session_client(self, session_id: str) -> str:
+        row = self.app.db.get_session(session_id) or {}
+        metadata = _json(row.get("metadata"), {})
+        if isinstance(metadata, dict):
+            return str(metadata.get("client") or "claude")
+        return "claude"
+
     def _validate_input(self, content: Any) -> None:
         """Validate text/image content and raise ChatError on a bad request.
 
@@ -901,6 +930,13 @@ class ChatBroker:
         self, session_id: str, user_id: int, to: str, *, force: bool = False
     ) -> None:
         self._check_owner(session_id, user_id)
+        if self._session_client(session_id) != "claude":
+            raise ChatError(
+                409,
+                "opencode chat and terminal are separate conversations; "
+                "handoff is not supported",
+                "unsupported",
+            )
         if to not in ("chat", "tui", "terminal"):
             raise ChatError(400, "mode must be chat or tui", "invalid")
         to = "tui" if to == "terminal" else to
@@ -943,6 +979,12 @@ class ChatBroker:
         force: bool = False,
     ) -> None:
         self._check_owner(session_id, user_id)
+        if self._session_client(session_id) != "claude":
+            raise ChatError(
+                409,
+                "permission mode is not configurable for opencode chat",
+                "unsupported",
+            )
         allowed = {
             "",
             "default",
@@ -987,6 +1029,12 @@ class ChatBroker:
         force: bool = False,
     ) -> None:
         self._check_owner(session_id, user_id)
+        if self._session_client(session_id) != "claude":
+            raise ChatError(
+                409,
+                "rewind is not supported for opencode chat",
+                "unsupported",
+            )
         checkpoint_uuid = str(checkpoint_uuid or "").strip()
         if not checkpoint_uuid:
             raise ChatError(400, "checkpoint_uuid is required", "invalid")

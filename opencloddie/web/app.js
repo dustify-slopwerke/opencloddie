@@ -667,7 +667,7 @@ function renderTopbar() {
         h('button', { class: 'btn btn-sm', text: 'Mailbox', title: 'Read and send session messages', onclick: () => mailboxModal() }),
       );
     }
-    if (active && active.chat) {
+    if (active && active.chat && active.chat.handoff !== false) {
       const pending = Number(active.chat.pending || 0);
       if (pending > 0 && isChatSession(active) && window.ChatView) {
         root.append(
@@ -1219,7 +1219,7 @@ function renderTabs() {
     },
       h('span', { class: `dot ${session.online ? 'online' : ''}`.trim() }),
       h('span', { class: 'tab-name', text: session.name }),
-      client !== 'claude' && !chat
+      client !== 'claude'
         ? h('span', { class: 'tab-mode is-client', text: client, title: `Relay client: ${client}` })
         : null,
       chat ? h('span', {

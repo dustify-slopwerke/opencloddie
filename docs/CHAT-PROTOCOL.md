@@ -208,6 +208,7 @@ Stored in `chat_events(kind, payload)`; `event_id` dedupes replay.
 | `permission` | `{permission_id, tool_name, input, suggestions, status:"pending"}` |
 | `permission_resolved` | `{permission_id, status, decision}` |
 | `error` | `{message, retryable}` |
+| `notice` | `{message, level?}` — durable informational row (auto-approved permission, cancelled unsupported form, compaction) |
 | `handoff` | `{from, to, message}` |
 | `conversation_reset` | `{trigger, conversation_id, session_id}` — `/clear` boundary; events at or before it are hidden from reads |
 | `checkpoint` | `{uuid, label}` |
@@ -223,6 +224,27 @@ and reconciled by the next `assistant_block`.
 not the turn.  `result.model_usage_since_last_result` is the per-result delta
 (keyed by model, each entry carrying `costUSD`), and is what the turn summary
 displays.  CLI versions that predate that field leave it empty.
+
+## Relay backends
+
+The runner protocol is backend-neutral.  Claude uses `claude -p` stream-json;
+opencode 2.4.3 uses a private `opencode serve` and `/api/event` SSE (Tier 3,
+behind the server's `chat.clients`).  Both normalize into the kinds above.
+
+`chat_state.claude_session_id` is the opaque relay conversation id: the Claude
+CLI session UUID or the opencode `ses_...` id.  `chat_hello`, `chat_state` and
+`public_state` also accept/expose the alias `client_session_id`; the column
+name is historical and needs no migration.
+
+A backend advertises its limits in `state.capabilities`.  opencode v1 sends
+`{client:"opencode", chat:true, chat_version:1, rewind:false, handoff:false,
+approvals:false, forms:false, images:false, usage:false}`.  The web hides the
+rewind button, permission-mode picker, "Clear history" and the Chat/Terminal
+toggle when the matching capability is false.  `permission.asked` is
+auto-approved by the runner (`decision:"once"`) and recorded as a `notice`;
+opencode forms are cancelled with a notice.  Durable opencode outputs use
+`oc:<upstream event id>` ids so an SSE reconnect or runner restart cannot
+duplicate a stored row.
 
 ## Phase 2 additions
 

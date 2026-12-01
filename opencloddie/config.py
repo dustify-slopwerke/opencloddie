@@ -84,6 +84,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # in the same SQLite database as everything else; terminal output was
         # never persisted, so this is a deliberate new privacy surface.
         "enabled": True,
+        # Relay clients allowed to use structured chat.  opencode's native
+        # chat is opt-in (experimental upstream API); Claude is the default.
+        "clients": ["claude"],
         "persist": True,
         "retention_days": 30,
         "max_events_per_session": 5000,
@@ -268,6 +271,23 @@ def _validate(cfg: dict[str, Any]) -> None:
     for key in ("enabled", "persist", "auto_restart", "store_tool_outputs"):
         if not isinstance(chat.get(key, True), bool):
             raise ValueError(f"chat.{key} must be true or false")
+    clients = chat.get("clients", ["claude"])
+    if isinstance(clients, str):
+        clients = [clients]
+    if not isinstance(clients, list):
+        raise ValueError("chat.clients must be a list")
+    normalized_clients: list[str] = []
+    for value in clients:
+        if not isinstance(value, str):
+            raise ValueError("chat.clients entries must be strings")
+        name = value.strip().lower()
+        if name not in {"claude", "opencode"}:
+            raise ValueError(
+                f"chat.clients contains an unsupported client: {value!r}"
+            )
+        if name not in normalized_clients:
+            normalized_clients.append(name)
+    chat["clients"] = normalized_clients
     chat_numeric: dict[str, tuple[int, int, int]] = {
         "retention_days": (30, 1, 365),
         "max_events_per_session": (5000, 100, 100000),

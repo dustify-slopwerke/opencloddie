@@ -119,7 +119,8 @@ The client's bootstrap endpoint.
   "features": {"chat": true, "clients": ["claude", "opencode"],
                "chat_clients": ["claude"]},
   "chat": {"max_event_bytes": 262144, "max_tool_result_bytes": 65536,
-           "permission_timeout_seconds": 3600, "min_claude_version": "2.1.300"},
+           "permission_timeout_seconds": 3600, "min_claude_version": "2.1.300",
+           "min_opencode_version": "2.4.3"},
   "gateway_base_url": "https://cloddie.example.com",
   "gateway_anthropic_base_url": "https://cloddie.example.com/v1",
   "web_url": "https://cloddie.example.com",
@@ -131,8 +132,10 @@ The client's bootstrap endpoint.
 then leaves Claude Code's default in place.  The optional model fields feed the
 opencode provider config; old clients ignore them.  `features.clients` lists
 relay clients the server accepts and `features.chat_clients` the ones with
-structured chat.  `gateway_anthropic_base_url` is the `settings.baseURL` for an
-opencode Anthropic-compatible provider (it includes `/v1`).
+structured chat, derived from the server's `chat.clients` list (default
+`["claude"]`; add `"opencode"` to enable Tier 3).  `gateway_anthropic_base_url`
+is the `settings.baseURL` for an opencode Anthropic-compatible provider (it
+includes `/v1`).
 
 ### `GET /client/sessions`
 
@@ -145,13 +148,18 @@ Owner-scoped registry:
   "cwd":"/home/alice/src/api","model":"deepseek-v4.1-flash",
   "online":true,"created_at":"2026-11-07T12:00:00Z",
   "last_seen_at":"2026-11-07T12:34:56Z","last_seen":"12s ago","viewers":1,
-  "unread":1,"chat":{"mode":"tui","status":"idle","pending":0,"unread":0,"last_seq":0}
+  "unread":1,"chat":{"mode":"tui","status":"idle","pending":0,"unread":0,
+                     "last_seq":0,"handoff":true}
 }]}
 ```
 
 `client` defaults to `"claude"` for sessions that never reported one.  For an
-opencode session `chat` is `null` (structured chat is Claude-only), which is how
-the web UI hides the Chat toggle.
+opencode session the chat summary is advertised only while the session is in
+chat mode; a TUI opencode session has `chat: null` because its terminal and web
+chat are separate conversations.  The `handoff` field is `false` for opencode,
+which is how the web UI hides the Chat/Terminal toggle.  Chat REST/WS routes
+return `409 chat_unavailable` for a client not listed in `chat.clients` or for
+an opencode session that is not in chat mode.
 
 `unread` is the number of unread mailbox messages addressed to that session;
 `unread_total` is the sum across the caller's sessions.

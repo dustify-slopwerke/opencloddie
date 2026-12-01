@@ -1159,6 +1159,14 @@
         appendTimeline(window.ChatRender.statusRow(String(text), { kind: 'notice' }));
         break;
       }
+      case 'notice': {
+        const info = payload && typeof payload === 'object' ? payload : {};
+        appendTimeline(window.ChatRender.statusRow(
+          String(info.message || 'Notice'),
+          { kind: 'notice' },
+        ));
+        break;
+      }
       case 'conversation_reset':
         if (!historical) handleConversationReset();
         break;
@@ -1748,9 +1756,11 @@
   /* --------------------------------------------------------------- header */
   function humanStatus(status) {
     const value = String(status || '');
+    const client = (state.session && state.session.client) || 'claude';
+    const who = client === 'claude' ? 'Claude' : client;
     const labels = {
-      thinking: 'Claude is thinking…',
-      working: 'Claude is working…',
+      thinking: `${who} is thinking…`,
+      working: `${who} is working…`,
       running: 'Running…',
       streaming: 'Streaming…',
       tool: 'Running a tool…',
@@ -1803,14 +1813,19 @@
     deps.clear(root);
     const chat = state.chat || {};
     const session = state.session || {};
+    const client = session.client || 'claude';
     const mode = modeOf(chat, session);
     const status = chat.status || 'offline';
     const pending = pendingCount();
     const model = chat.model || session.model || '';
     const permissionMode = chat.permission_mode || '';
 
-    let permControl;
-    if (mode === 'chat' && !isBusy()) {
+    let permControl = null;
+    if (client !== 'claude') {
+      // opencode has no Claude permission modes; approvals are auto-approved
+      // by the runner and surfaced as notices.
+      permControl = null;
+    } else if (mode === 'chat' && !isBusy()) {
       permControl = deps.h(
         'select',
         {
@@ -1879,7 +1894,7 @@
     if (Number(chat.context_tokens)) {
       right.append(deps.h('span', { class: 'chat-metric', text: `${window.ChatRender.fmtTokens(chat.context_tokens)} ctx` }));
     }
-    if (mode === 'chat' && state.sessionId) {
+    if (mode === 'chat' && state.sessionId && client === 'claude') {
       right.append(deps.h('button', {
         class: 'chat-clear',
         type: 'button',
@@ -1937,14 +1952,21 @@
     const busy = isBusy();
     const sendable = canSendNow();
     const hasAttachments = state.attachments.length > 0;
+    const client = (state.session && state.session.client) || 'claude';
+    const imagesAllowed = client === 'claude';
     input.disabled = !sendable;
     send.disabled = !sendable || (!input.value.trim() && !hasAttachments);
     stop.hidden = !busy;
     stop.disabled = !online || String((state.chat && state.chat.status) || '') === 'interrupting';
     const attach = node('chat-attach');
-    if (attach) attach.disabled = !sendable;
+    if (attach) {
+      // opencode chat is text-only (the runner rejects image blocks), so do
+      // not offer an attachment control that can only produce an error.
+      attach.hidden = !imagesAllowed;
+      attach.disabled = !sendable;
+    }
     const fileInput = node('chat-image-input');
-    if (fileInput) fileInput.disabled = !sendable;
+    if (fileInput) fileInput.disabled = !sendable || !imagesAllowed;
     const searchInput = node('chat-search-input');
     if (searchInput) searchInput.disabled = !state.sessionId;
     const searchToggle = node('chat-search-toggle');
@@ -1956,11 +1978,14 @@
     else if (mode !== 'chat') text = 'Switch to chat to send messages';
     else if (state.loading) text = 'Loading chat…';
     else if (!state.connected) text = 'Reconnecting — messages use the REST fallback';
-    else if (busy) text = 'Claude is working…';
+    else if (busy) {
+      const client = (state.session && state.session.client) || 'claude';
+      text = `${client === 'claude' ? 'Claude' : client} is working…`;
+    }
     else text = 'Enter to send · Shift+Enter for newline';
     if (pendingCount()) text = `${pendingCount()} approval pending · ${text}`;
     if (hint) hint.textContent = text;
-    const placeholder = sendable ? 'Message Claude…' : '…';
+    const placeholder = sendable ? `Message ${client === 'claude' ? 'Claude' : client}…` : '…';
     if (input.placeholder !== placeholder) input.placeholder = placeholder;
   }
 
@@ -2277,6 +2302,16 @@
   function addImageFiles(fileList) {
     const files = Array.from(fileList || []);
     if (!files.length) return;
+    const client = (state.session && state.session.client) || 'claude';
+    if (client !== 'claude') {
+      // The runner rejects image blocks for opencode; drop them here so a
+      // paste or drag does not look accepted and then fail the turn.
+      if (state.deps && state.deps.toast) {
+        state.deps.toast(`Image attachments are not supported for ${client}`, 'warn');
+      }
+      syncComposer();
+      return;
+    }
     const rawCount = Number(state.limits.max_input_images);
     const maxCount = Number.isFinite(rawCount) ? Math.max(0, Math.floor(rawCount)) : 4;
     const maxBytes = Math.max(1, Number(state.limits.max_image_bytes) || 5 * 1024 * 1024);
@@ -2779,9 +2814,10 @@
     if (!rec || !rec.el || !rec.el.isConnected || !state.deps) return;
     const actions = rec.el.actions || rec.el.querySelector('.chat-user-actions');
     if (!actions) return;
+    const client = (state.session && state.session.client) || 'claude';
     const chatMode = modeOf(state.chat, state.session) === 'chat';
     let button = actions.querySelector('.chat-rewind-btn');
-    if (!chatMode) {
+    if (!chatMode || client !== 'claude') {
       if (button) button.hidden = true;
       actions.hidden = true;
       return;

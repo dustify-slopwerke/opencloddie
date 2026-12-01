@@ -1,8 +1,9 @@
 # OpenCode CLI compatibility — spec and implementation notes
 
-Status: **Tier 1 + 2 implemented** (unreleased); **Tier 3 not started.**
+Status: **Tier 1 + 2 released** (0.6.19/0.6.20); **Tier 3 v1 released**
+(0.6.21) behind the disabled-by-default `chat.clients` flag.
 Written 2026-11-30 against `opencloddie` 0.6.18 and **opencode 2.4.3**
-(`~/.opencode/bin/opencode`, not on `PATH`).
+(`~/.opencode/bin/opencode`, not on `PATH`); Tier 3 updated 2026-12-01.
 
 Implementation summary (Tier 1 + 2): `--client claude|opencode` on `run`,
 `env` and `exec`; a verified 2.4.3 provider-config writer (`providers`,
@@ -12,11 +13,20 @@ Implementation summary (Tier 1 + 2): `--client claude|opencode` on `run`,
 `~/.opencode/bin/opencode`, then `opencode_bin`); client persistence and
 fingerprint; agent `client`/`client_version` metadata; server
 `features.clients`/`chat_clients` and `gateway_anthropic_base_url`; `ls`
-CLIENT column and a web tab badge.  Structured chat remains Claude-only, so
-opencode sessions do not advertise or show chat.  The test suite covers config
-shape, the version gate, runner generation, `env`, the CLI end-to-end path, and
-the server session metadata.  Section 9's Tier 3 contract tests remain future
-work.
+CLIENT column and a web tab badge.  The test suite covers config shape, the
+version gate, runner generation, `env`, the CLI end-to-end path, and the server
+session metadata.
+
+Implementation summary (Tier 3 v1, 2026-12-01): a new `OpenCodeChatRunner`
+behind the existing `__chat` dispatcher starts a private
+`opencode serve` on loopback (random password, per-session XDG dirs), creates
+or resumes a `ses_...` session, consumes `/api/event` SSE and normalizes text,
+reasoning and tool events into the existing `chat_events` contract.  Text-only
+input, streaming text/reasoning, tool cards/results, `/clear`, interrupt and
+notices are supported.  `permission.asked` is auto-approved `once` with a
+durable notice; forms are cancelled.  There are no approval/forms/images/
+usage/rewind/handoff features yet.  The vendored 2.4.3 `/openapi.json` lives at
+`tests/fixtures/opencode-2.4.3-openapi.json`.
 
 **Scope decisions (locked 2026-11-30):**
 
@@ -294,7 +304,7 @@ Verified routes and shapes:
 | Prompt | `POST /api/session/{id}/prompt` `{id?, text, files?, agents?, skills?, metadata?, delivery?, resume?}` → `{data: Session.Inbox.User}` |
 | Messages | `GET /api/session/{id}/message` → `{data: [Session.Message.Info], cursor}` |
 | Events | `GET /api/event` (SSE, optional `types=` filter) |
-| Durable log | `GET /api/experimental/session/{id}/log?after=&follow=` (SSE; emits `log.synced`) |
+| Durable log | `GET /api/experimental/session/{id}/log?after=&follow=` (SSE; emits `log.synced`, but replays nothing under `serve` — see 3.9) |
 | Interrupt | `POST /api/session/{id}/interrupt?resume=true\|false` |
 | Permissions | `GET /api/session/{id}/permission`; `POST /api/session/{id}/permission/{requestID}/reply` `{decision: "once"\|"always"\|"reject", message?}` |
 | Saved rules | `GET /api/permission/saved`; `PATCH/DELETE /api/permission/saved/{id}` |
@@ -333,23 +343,72 @@ Key event payloads (from `/openapi.json`):
 - `session.status`: `data.status` (`idle` | `busy` | `retry`).
 
 Durable events have `durable: {aggregateID, seq, version}`; streaming deltas
-do not.  Use `/api/experimental/session/{id}/log` for replay/gap recovery and
-`/api/event` for live streaming.
+do not.  The experimental durable log is **not usable with `opencode serve`**
+in 2.4.3 (see 3.9 item 2), so subscribe to `/api/event` for live streaming and
+fall back to `GET /api/session/{id}/message` for history/catch-up.
+
+**Raw SSE shape (verified 2026-12-01 on 2.4.3):** `/api/event` frames carry
+only a `data:` line with a plain JSON object (no `event:` line) and periodic
+`: heartbeat` comments.  Dispatchers must use the object's `type` field, skip
+comments, and tolerate a double-encoded `Encoded` string.  `POST /api/session`
+accepts `{"id": "ses_...", "model": {"providerID": "opencloddie", "id":
+"<model>"}}`; re-sending the same id returns the same session unchanged, and
+`GET /api/session/{id}` works.  Per-session `XDG_*` overrides are honoured
+(`opencode debug paths`).
 
 ### 3.9 Remaining unknowns
 
 These do not block Tier 1/2; they are Tier 3 or test-matrix items:
 
-1. Live approval round-trip (`permission.asked` → reply → tool continues) was
-   read from the OpenAPI contract but not yet exercised end-to-end.
-2. `GET /api/experimental/session/{id}/log` with `follow=false` returned only
-   `log.synced`; verify the `after`/`follow` semantics for replay.
-3. Long-running TUI memory under the 16 GiB cap (startup verified only).
+1. Live approval round-trip: **exercised 2026-12-01** against 2.4.3.  A
+   generated-config `permission` ask rule (`bash`/`shell: ask`) produced a real
+   `permission.asked`; the runner replied `once`, emitted the durable
+   “Auto-approved …” notice, and the tool continued and succeeded.  2.4.3's
+   defaults allow shell/write without asking, so the rule was required to
+   exercise the path.  A live form/cancel was exercised on 2026-12-01: a real
+   form created through the private `opencode serve` API produced the
+   “not supported yet; cancelled” durable notice, and the runner's DELETE
+   emptied the form list.  A live interrupt (`sleep 90` during a turn) made
+   opencode report “Command interrupted by the user” and left no shell process.
+2. `GET /api/experimental/session/{id}/log` replay/gap recovery: **resolved
+   2026-12-01 — the endpoint cannot replay events under `opencode serve`.**
+   The documented semantics (source: `packages/core/src/bus.ts` and
+   `packages/core/test/session-log.test.ts` at `v2.4.3`) are: replay durable
+   events with `seq > after` from the event database, emit one `log.synced`
+   marker carrying the aggregate watermark (which can exceed the last emitted
+   seq because other durable events share the sequence space), then continue
+   live when `follow=true`; `follow=false` is a finite read.  However, the CLI
+   starts the server with event persistence off (`events.persist` is unset;
+   only embedded server modes such as workerd pass `{persist: true}`), so
+   `EventTable` stays empty while `EventSequenceTable` advances.  Consequence:
+   `log.synced` reports the real watermark but no events are replayed or
+   followed.  Verified against 2.4.3: after durable `session.renamed` /
+   `session.inbox.enqueued` events reached seq 1–3 on `/api/event`,
+   `log?follow=false` with no `after`, `after=0`, `after=1` and `after=999`
+   each returned only `log.synced`, and `follow=true` delivered no live events
+   as new durable events were committed.  There is no CLI flag or env var to
+   enable persistence.  Tier 3 therefore keeps using `/api/event` (with SSE
+   reconnect) and must treat events missed during a disconnect as needing
+   reconciliation from `GET /api/session/{id}/message`; durable-log gap replay
+   is not viable in 2.4.x.
+3. Long-session memory under the 16 GiB cap: a 10-turn live chat soak
+   (including large tool payloads) held `opencode serve` at ~6.3 GiB VSZ
+   (9.8 GiB peak) and ~0.3 GB RSS; the runner and agent stayed at ~36 MB RSS.
+   The TUI has only been startup-verified.
 4. Exact minimum 2.4.x version.  Pin **2.4.3** for the first release.
 5. Image input, reasoning-capable models, and the code-mode `execute` bridge
    for MCP need product-level acceptance tests.
 6. `OPENCODE_CONFIG_CONTENT`/`OPENCODE_CLI_CONFIG_CONTENT` are not needed; do
    not rely on them.
+7. Idle-shutdown SSE close **was** able to hang: the private stream is opened
+   with `timeout=None`, so `_close_sse()`'s `resp.close()` waited on the
+   buffered reader's lock while the reader was blocked in `read1(8192)` —
+   until the next heartbeat (~35s against real 2.4.3), and forever for a
+   silent server (the fake E2E leaked a `__chat` + fake `opencode serve` + pty
+   tree per run).  Fixed: `OpencodeClient.stream()` returns the raw socket and
+   `shutdown_stream()` shuts it down before closing;
+   `StreamShutdownTest` is the regression test.  Two consecutive E2E runs now
+   leave zero child processes.
 
 ## 4. Tier 1 — gateway-only configuration
 
@@ -430,12 +489,14 @@ Refactor into:
 server and tmux remains the lifecycle boundary.  Do not pass `--standalone`
 to `serve`.
 
-The mode supervisor and `__chat` remain Claude-only for Tier 2.  The mode file
-is always `tui`; the web Chat toggle is hidden until Tier 3.  A `--chat`
-request with `--client opencode` must fail before tmux starts.
+In Tier 2 alone, the mode supervisor and `__chat` are Claude-only and the mode
+file is always `tui`, so `--chat --client opencode` fails.  Tier 3 (§7.0)
+adds the chat branch to this supervisor; the mode is chosen at creation and is
+never handed off in place.
 
-The runner marker bumps to `v4`; existing Claude sessions upgrade once as
-today (`runner_is_current`, `client/opencloddie:1010-1018`).
+The runner marker is `v4` for both the Claude supervisor and the opencode
+supervisor; Tier 3 did not bump it, so existing sessions do not upgrade
+unless they are recreated.
 
 ### 5.4 Client code inventory
 
@@ -493,6 +554,24 @@ Small and backward-compatible.
 
 ## 7. Tier 3 — native structured chat (opencode 2.x)
 
+### 7.0 v1 implementation status (2026-12-01)
+
+`OpenCodeChatRunner` (in the single-file client) is selected by the existing
+`__chat` command when the launch file says `client: opencode`; the opencode
+pane supervisor runs that branch for chat mode and the normal
+`opencode --standalone` loop for TUI mode.  Enabled by adding `"opencode"` to
+`chat.clients` on the server (default `["claude"]`).
+
+Implemented: text/reasoning streaming and blocks, tool input/called/success/
+failed cards, `notice` events, permission auto-approve (`once`) with a notice,
+form cancellation, `/clear` (new opencode session), interrupt, SSE reconnect
+with stable `oc:<event-id>` ids, loopback-only Basic auth, per-session
+`XDG_*` isolation, and process-group cleanup.  Deferred: approvals UI, forms
+UI, images, usage/cost/ctx, rewind, chat↔TUI handoff, and durable-log gap
+replay (not viable under `opencode serve`; see 3.9 item 2).
+The conversation id is stored as the existing `claude_session_id` column value
+and exposed as `client_session_id`; no schema migration was needed.
+
 ### 7.1 Transport
 
 | Concern | Claude today | opencode 2.4.3 |
@@ -528,9 +607,11 @@ Normalize into the existing durable `chat_events` kinds so
 - `form.created|replied|cancelled` → question cards.
 - `filesystem.changed` → optional refresh.
 
-Use `GET /api/experimental/session/{id}/log` for replay/gap recovery (durable
-events carry `durable.seq`), and `/api/event` for live streaming.  Reconnect
-with the last seq.
+Use `/api/event` for live streaming.  Do **not** rely on
+`GET /api/experimental/session/{id}/log` for replay/gap recovery: `opencode
+serve` runs with event persistence off, so it only emits `log.synced`
+(see 3.9 item 2).  After a reconnect, reconcile from
+`GET /api/session/{id}/message`.
 
 ### 7.3 Implementation shape
 
@@ -620,8 +701,8 @@ until Tier 2 has been stable for a release.
 - Advertise `features.clients` / `features.chat_clients` so clients can refuse
   an old server cleanly; old clients ignore the field.
 - Tier 1 docs + config writer first; Tier 2 opt-in
-  (`--client opencode`); Tier 3 behind `chat.opencode` (or equivalent),
-  disabled by default.
+  (`--client opencode`); Tier 3 behind `chat.clients` (default `["claude"]`),
+  disabled for opencode by default.
 - Update `docs/CLIENT.md`, `docs/ARCHITECTURE.md`, `README.md`,
   `CHANGELOG.md`, `docs/TROUBLESHOOTING.md`, and `docs/API.md`.
 - Add troubleshooting rows for: binary not on `PATH`; "Model unavailable"
@@ -644,13 +725,14 @@ until Tier 2 has been stable for a release.
 | Two products named "OpenCode" | support confusion | naming rule in docs/UI |
 | No opencode in CI | regressions | fake binary/server + gated manual job |
 
-Open questions:
+Open questions (resolved for v1 on 2026-12-01):
 
-1. Is one-way TUI → Chat migration acceptable for Tier 3, or must the web
-   toggle preserve the same opencode session both ways?
-2. Tier 3 checkpoints: faithful opencode revert, or ship without rewind?
-3. Should managed sessions expose only the key model (recommended) or the full
-   catalogue with a "forced by gateway" notice?
+1. **One-way, separate conversations.**  The web chat owns a private `serve`
+   session; the TUI keeps its `--continue` conversation.  There is no mode
+   handoff for opencode.
+2. **Ship without rewind.**  opencode's revert semantics differ and are not
+   wired into the UI; no checkpoint events are emitted.
+3. **Only the key model** is exposed, as in Tier 1/2.
 
 ## 12. Estimate
 

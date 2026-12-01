@@ -84,6 +84,7 @@
   },
   "chat": {
     "enabled": true,
+    "clients": ["claude"],
     "persist": true,
     "retention_days": 30,
     "max_events_per_session": 5000,

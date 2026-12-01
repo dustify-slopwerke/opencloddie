@@ -33,6 +33,7 @@ import collections
 import fcntl
 import getpass
 import hashlib
+import http.client
 import json
 import os
 import pty
@@ -57,7 +58,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
-VERSION = "0.6.20"
+VERSION = "0.6.21"
 APP = "opencloddie"
 USER_AGENT = f"{APP}-cli/{VERSION}"
 DEFAULT_TIMEOUT = 30
@@ -915,6 +916,195 @@ def opencode_env(cfg: dict, me: dict, config_file: str) -> dict[str, str]:
     }
 
 
+# --------------------------------------------------------------------------
+# opencode serve transport (Tier 3)
+# --------------------------------------------------------------------------
+OPENCODE_HTTP_TIMEOUT = 30
+OPENCODE_CHAT_READY_TIMEOUT = 45
+
+
+def free_loopback_port() -> int:
+    """Reserve an ephemeral loopback port for a private opencode server."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+    finally:
+        sock.close()
+
+
+class OpencodeSSE:
+    """Incremental decoder for `text/event-stream`.
+
+    Feed arbitrary byte chunks; complete frames are returned as
+    ``{"event", "data", "id"}`` dicts.  Comments and keep-alive frames yield
+    nothing.  The opencode OpenAPI declares the SSE payload as an ``Encoded``
+    JSON string, so ``opencode_event_from_frame`` decodes twice when needed.
+    """
+
+    _SEPARATOR = re.compile(rb"\r?\n\r?\n")
+
+    def __init__(self) -> None:
+        self._buf = b""
+
+    def feed(self, chunk: bytes) -> list[dict]:
+        if chunk:
+            self._buf += chunk
+        frames: list[dict] = []
+        while True:
+            match = self._SEPARATOR.search(self._buf)
+            if match is None:
+                break
+            raw = self._buf[: match.start()]
+            self._buf = self._buf[match.end() :]
+            frame = self._parse(raw)
+            if frame is not None:
+                frames.append(frame)
+        return frames
+
+    @staticmethod
+    def _parse(raw: bytes) -> dict | None:
+        event = ""
+        event_id = ""
+        data_lines: list[str] = []
+        for line in raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n").split(b"\n"):
+            if not line or line.startswith(b":"):
+                continue
+            if line.startswith(b"event:"):
+                event = line[6:].decode("utf-8", "replace").strip()
+            elif line.startswith(b"data:"):
+                value = line[5:]
+                if value.startswith(b" "):
+                    value = value[1:]
+                data_lines.append(value.decode("utf-8", "replace"))
+            elif line.startswith(b"id:"):
+                event_id = line[3:].decode("utf-8", "replace").strip()
+        if not data_lines:
+            return None
+        return {"event": event, "data": "\n".join(data_lines), "id": event_id}
+
+
+def opencode_event_from_frame(frame: dict) -> dict | None:
+    """Decode an SSE frame into the opencode event object."""
+    text = str(frame.get("data") or "")
+    try:
+        obj = json.loads(text)
+    except (TypeError, ValueError):
+        return None
+    # The OpenAPI `Encoded` schema is a JSON string wrapping the object.
+    if isinstance(obj, str):
+        try:
+            obj = json.loads(obj)
+        except (TypeError, ValueError):
+            return None
+    if not isinstance(obj, dict):
+        return None
+    if not obj.get("type") and frame.get("event"):
+        obj = {**obj, "type": frame.get("event")}
+    return obj
+
+
+class OpencodeClient:
+    """Minimal Basic-auth HTTP client for a private `opencode serve`."""
+
+    def __init__(self, port: int, password: str, *, timeout: float = OPENCODE_HTTP_TIMEOUT):
+        self.port = int(port)
+        self.password = password
+        self.timeout = timeout
+        token = base64.b64encode(f"opencode:{password}".encode("utf-8")).decode("ascii")
+        self._authorization = "Basic " + token
+
+    def _connect(self, timeout: float | None) -> http.client.HTTPConnection:
+        return http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
+
+    def request(
+        self,
+        method: str,
+        path: str,
+        body: dict | None = None,
+        *,
+        timeout: float | None = None,
+    ) -> tuple[int, bytes]:
+        conn = self._connect(self.timeout if timeout is None else timeout)
+        headers = {
+            "Authorization": self._authorization,
+            "Accept": "application/json",
+        }
+        payload = None
+        if body is not None:
+            payload = json.dumps(body, separators=(",", ":")).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        try:
+            conn.request(method, path, body=payload, headers=headers)
+            response = conn.getresponse()
+            return response.status, response.read()
+        finally:
+            conn.close()
+
+    def json(
+        self,
+        method: str,
+        path: str,
+        body: dict | None = None,
+        *,
+        timeout: float | None = None,
+    ) -> tuple[int, dict]:
+        status, raw = self.request(method, path, body, timeout=timeout)
+        try:
+            data = json.loads(raw) if raw else {}
+        except (TypeError, ValueError):
+            data = {}
+        return status, data if isinstance(data, dict) else {}
+
+    def stream(
+        self, path: str
+    ) -> tuple[http.client.HTTPConnection, http.client.HTTPResponse, socket.socket | None]:
+        """Open an SSE response.
+
+        Returns the connection, the response and the underlying socket.
+        `conn.sock` is cleared by `getresponse()`, so capture the socket first;
+        the caller needs it to wake a reader blocked in `read1()` before it
+        closes the response (see `shutdown_stream`).
+        """
+        conn = self._connect(None)
+        conn.request(
+            "GET",
+            path,
+            headers={
+                "Authorization": self._authorization,
+                "Accept": "text/event-stream",
+            },
+        )
+        sock = conn.sock
+        return conn, conn.getresponse(), sock
+
+
+def shutdown_stream(
+    resp: http.client.HTTPResponse | None,
+    conn: http.client.HTTPConnection | None,
+    sock: socket.socket | None,
+) -> None:
+    """Close an SSE stream without blocking on a concurrent `read1()`.
+
+    `HTTPResponse.close()` waits on the buffered reader's lock, which another
+    thread holds for as long as it is blocked in `read1()` (the stream is
+    opened with no timeout).  Shutting the socket down first makes that read
+    return, so close can proceed.  The real server's heartbeats usually wake
+    the reader, but the delay is unbounded and a silent stream never wakes it.
+    """
+    if sock is not None:
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+    for item in (resp, conn):
+        if item is not None:
+            try:
+                item.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+
 def write_mcp_config(item: dict, cfg: dict, me: dict) -> str | None:
     """Write the per-session MCP server config Claude Code loads.
 
@@ -1071,7 +1261,7 @@ def write_runner(
 ) -> str:
     """Write the per-session pane runner for the selected relay client."""
     if normalize_client(client) == "opencode":
-        return write_opencode_runner(item, cfg, me, client_args)
+        return write_opencode_runner(item, cfg, me, client_args, mode=mode)
     return write_claude_runner(item, cfg, me, client_args, mode=mode)
 
 
@@ -1250,13 +1440,17 @@ def _write_runner_files(session_id: str, text: str) -> str:
     return path
 
 
-def write_opencode_runner(item: dict, cfg: dict, me: dict, user_args: list[str]) -> str:
-    """Write a TUI-only pane runner that starts opencode --standalone.
+def write_opencode_runner(
+    item: dict, cfg: dict, me: dict, user_args: list[str], *, mode: str = "tui"
+) -> str:
+    """Write the per-session opencode pane supervisor.
 
-    opencode owns its own session store; `--continue` resumes the most recent
-    session in this directory, like `claude --continue`.  A user-supplied
-    `--continue`/`--session` wins over ours.
+    TUI mode keeps the managed `--standalone` conversation and `--continue`.
+    Chat mode runs the structured-chat dispatcher (`__chat`), which selects the
+    opencode backend from the launch file.  The two conversations are separate:
+    the mode is chosen at creation and is never handed off in place.
     """
+    mode = "chat" if mode == "chat" else "tui"
     opencode_bin = find_opencode_bin(cfg)
     require_opencode_version(opencode_bin)
     config_file = write_opencode_config(cfg, me, item)
@@ -1265,6 +1459,19 @@ def write_opencode_runner(item: dict, cfg: dict, me: dict, user_args: list[str])
     env["OPENCLODDIE_SESSION_ID"] = item["id"]
     model = opencode_model(me, cfg)
     paths = chat_paths(item["id"])
+    previous = read_json(paths["launch"], {}) or {}
+    client_session_id = str(
+        item.get("client_session_id") or previous.get("client_session_id") or ""
+    )
+    chat_cfg = me.get("chat") if isinstance(me.get("chat"), dict) else {}
+    max_event_bytes = int(chat_cfg.get("max_event_bytes") or CHAT_DEFAULT_MAX_EVENT_BYTES)
+    max_tool_result_bytes = int(
+        chat_cfg.get("max_tool_result_bytes") or CHAT_DEFAULT_MAX_TOOL_RESULT_BYTES
+    )
+    permission_timeout = int(
+        chat_cfg.get("permission_timeout_seconds") or CHAT_DEFAULT_PERMISSION_TIMEOUT
+    )
+    chat_base = os.path.join(state_dir(), f"opencode-chat-{item['id']}")
     launch = {
         "version": VERSION,
         "session_id": item["id"],
@@ -1272,10 +1479,27 @@ def write_opencode_runner(item: dict, cfg: dict, me: dict, user_args: list[str])
         "client_version": client_version(opencode_bin) or "",
         "model": model,
         "opencode_config": config_file,
+        "opencode_bin": opencode_bin,
+        "client_session_id": client_session_id,
+        # The relay protocol historically calls this claude_session_id; keep
+        # the alias so the hub and older agents see the conversation id.
+        "claude_session_id": client_session_id,
         "user_client_args": list(user_args),
         "cwd": item["cwd"],
         "mode": paths["mode"],
+        "socket": paths["socket"],
+        "token": paths["token"],
+        "jsonl": paths["jsonl"],
+        "log": paths["log"],
         "started_marker": paths["started"],
+        "opencode_data": os.path.join(chat_base, "data"),
+        "opencode_state": os.path.join(chat_base, "state"),
+        "opencode_cache": os.path.join(chat_base, "cache"),
+        "opencode_config_home": os.path.join(chat_base, "config"),
+        "opencode_log": os.path.join(chat_base, "serve.log"),
+        "max_event_bytes": max_event_bytes,
+        "max_tool_result_bytes": max_tool_result_bytes,
+        "permission_timeout_seconds": permission_timeout,
         "memory_limit_mb": session_memory_limit_mb(cfg),
     }
     write_json(paths["launch"], launch, mode=0o600)
@@ -1291,10 +1515,23 @@ def write_opencode_runner(item: dict, cfg: dict, me: dict, user_args: list[str])
     if not user_selects_model and model:
         base_args += ["--model", f"opencloddie/{model}"]
     base_args += list(user_args)
+    chat_cmd = [
+        sys.executable or "python3",
+        os.path.realpath(__file__),
+        "__chat",
+        "--config",
+        os.path.abspath(config_path()),
+        "--session-id",
+        item["id"],
+        "--launch",
+        paths["launch"],
+        "--log",
+        paths["log"],
+    ]
 
     lines = [
         "#!/usr/bin/env bash",
-        "# opencloddie-runner-v4",
+        RUNNER_MARKER,
         "set -u",
     ]
     memory_line = session_memory_limit_line(cfg)
@@ -1316,29 +1553,42 @@ def write_opencode_runner(item: dict, cfg: dict, me: dict, user_args: list[str])
     for key, value in env.items():
         lines.append(f"export {key}={shlex.quote(value)}")
     lines += [
+        f"MODE_FILE={shlex.quote(paths['mode'])}",
         f"STARTED={shlex.quote(paths['started'])}",
         "# Remember whether opencode has run in this directory; if it has, a",
-        "# restart should continue the most recent conversation.",
+        "# restart should continue the most recent terminal conversation.",
         "resume=0",
         'if [ -f "$STARTED" ]; then resume=1; fi',
-        ': > "$STARTED" 2>/dev/null || true',
         "while :; do",
-        "  args=(",
+        '  mode="$(cat "$MODE_FILE" 2>/dev/null || true)"',
+        '  case "$mode" in',
+        "    chat)",
+        f"      {shlex.join(chat_cmd)}",
+        "      sleep 0.5",
+        "      # Chat and terminal are separate conversations; a mode file can",
+        "      # only select the chat runner, never hand a conversation over.",
+        "      continue",
+        "      ;;",
+        "    *)",
+        '      : > "$STARTED" 2>/dev/null || true',
+        "      args=(",
     ]
     for arg in base_args:
-        lines.append(f"    {shlex.quote(arg)}")
+        lines.append(f"        {shlex.quote(arg)}")
     lines += [
-        "  )",
+        "      )",
     ]
     if not user_selects_session:
         lines += [
-            '  if [ "$resume" -eq 1 ]; then args+=(--continue); fi',
-            "  resume=1",
+            '      if [ "$resume" -eq 1 ]; then args+=(--continue); fi',
+            "      resume=1",
         ]
     lines += [
-        '  "${args[@]}"',
-        "  printf '\\n[opencode exited - press Enter to restart, Ctrl-b d to detach]\\n'",
-        "  read -r || exit 0",
+        '      "${args[@]}"',
+        "      printf '\\n[opencode exited - press Enter to restart, Ctrl-b d to detach]\\n'",
+        "      read -r || exit 0",
+        "      ;;",
+        "  esac",
         "done",
         "",
     ]
@@ -1372,11 +1622,6 @@ def start_local_session(
         raise SystemExit(f"opencloddie: working directory does not exist: {cwd}")
     client = normalize_client(client)
     mode = "chat" if mode == "chat" else "tui"
-    if client == "opencode" and mode == "chat":
-        raise SystemExit(
-            "opencloddie: structured chat is not available for opencode sessions yet.\n"
-            "  Start it in terminal mode (omit --chat), or use --client claude."
-        )
     me = api_call(cfg, "GET", "/client/me")
     features = me.get("features") if isinstance(me.get("features"), dict) else {}
     supported = features.get("clients")
@@ -1391,12 +1636,20 @@ def start_local_session(
             raise SystemExit(
                 f"opencloddie: this server does not support chat sessions for {client!r} yet."
             )
+        if client == "opencode" and not (
+            isinstance(chat_clients, list) and "opencode" in chat_clients
+        ):
+            raise SystemExit(
+                "opencloddie: this server does not support opencode chat sessions yet.\n"
+                "  Enable `chat.clients` with \"opencode\" on the server, then retry."
+            )
         if not features.get("chat"):
             raise SystemExit(
                 "opencloddie: this server does not support chat sessions yet.\n"
                 "  Use `opencloddie run` (terminal mode) or upgrade the server, then retry."
             )
-        require_chat_claude(find_claude_bin(cfg))
+        if client == "claude":
+            require_chat_claude(find_claude_bin(cfg))
     # Refuse switching a running session's client before resolving the target
     # client's binary.  The conflict is the actionable error, and the binary
     # may legitimately be absent (for example in CI, or on a machine that only
@@ -1420,10 +1673,20 @@ def start_local_session(
     previous_mode = item.get("mode") or read_mode(session_id, "tui")
     previous_client = normalize_client(item.get("client"))
     running = tmux_has(item["tmux"])
+    if running and client == "opencode" and previous_mode != mode:
+        # A managed opencode TUI and its web chat are separate conversations
+        # (`--standalone` vs a private `serve`); there is no in-place handoff.
+        raise SystemExit(
+            "opencloddie: opencode chat and terminal are separate conversations.\n"
+            f"  Session {item.get('name')!r} is running in {previous_mode} mode.\n"
+            f"  Reuse it with --mode {previous_mode}, start a {mode} session with a "
+            "different --name, or stop it first."
+        )
     if item.get("client") and previous_client != client:
         # A stopped session may be recreated with another client.  Drop the
         # old client's conversation marker so the new one starts clean.
         item.pop("claude_session_id", None)
+        item.pop("client_session_id", None)
         try:
             os.unlink(chat_paths(session_id)["started"])
         except OSError:
@@ -1732,10 +1995,7 @@ def cmd_attach(args: argparse.Namespace) -> int:
     if not tmux_has(item["tmux"]):
         raise SystemExit(f"tmux session {item['tmux']} is gone; run `opencloddie --name {item['name']}`")
     ensure_agent(cfg, item)
-    if (
-        normalize_client(item.get("client")) == "claude"
-        and read_mode(sid, item.get("mode") or "tui") == "chat"
-    ):
+    if read_mode(sid, item.get("mode") or "tui") == "chat":
         try:
             me = api_call(cfg, "GET", "/client/me", timeout=10)
         except ApiError:
@@ -2706,18 +2966,21 @@ class Agent:
         self.channels_lock = threading.Lock()
         self.client = normalize_client(getattr(args, "client", None))
         self.client_version = str(getattr(args, "client_version", "") or "")
-        # Structured chat is a Claude Code relay feature; an opencode session
-        # is a managed TUI only (Tier 2).
-        self.chat_enabled = self.client == "claude"
+        # Structured-chat relay state.  `mode` mirrors state_dir()/mode-<sid>;
+        # the runner and the agent both treat it as the source of truth.
+        self.mode = getattr(args, "mode", "") or read_mode(self.session_id, "tui")
+        # Claude supports both modes with an in-place handoff; an opencode
+        # session is chat only when the launch selected the private serve
+        # backend (its TUI and web chat are separate conversations).
+        self.chat_enabled = self.client == "claude" or (
+            self.client == "opencode" and self.mode == "chat"
+        )
         self.features: dict[str, bool] = {
             "mouse": False,
             "chat": self.chat_enabled,
             "chat_version": 1 if self.chat_enabled else 0,
         }
         self._send_warned = False
-        # Structured-chat relay state.  `mode` mirrors state_dir()/mode-<sid>;
-        # the runner and the agent both treat it as the source of truth.
-        self.mode = getattr(args, "mode", "") or read_mode(self.session_id, "tui")
         if not self.chat_enabled:
             self.mode = "tui"
         self.claude_session_id = getattr(args, "claude_session_id", "") or ""
@@ -3100,6 +3363,11 @@ class Agent:
             "t": "chat_hello",
             "run_id": run_id,
             "claude_session_id": claude_session_id,
+            "client_session_id": str(
+                hello.get("client_session_id") or claude_session_id or ""
+            ),
+            "client": self.client,
+            "client_version": self.client_version,
             "model": str(hello.get("model") or ""),
             "permission_mode": str(hello.get("permission_mode") or "default"),
             "status": str(hello.get("status") or "idle"),
@@ -3322,21 +3590,30 @@ class Agent:
             cfg = self._cfg()
             me = api_call(cfg, "GET", "/client/me", timeout=10)
             launch = read_json(chat_paths(self.session_id)["launch"], {}) or {}
+            client = self.client
             item = {
                 "id": self.session_id,
                 "name": self.name,
                 "cwd": self.cwd,
                 "tmux": self.tmux,
+                "client": client,
                 "claude_session_id": (
                     self.claude_session_id or str(launch.get("claude_session_id") or "")
                 ),
+                "client_session_id": str(launch.get("client_session_id") or ""),
             }
+            user_args = (
+                launch.get("user_client_args")
+                if client == "opencode"
+                else launch.get("user_claude_args")
+            )
             write_runner(
                 item,
                 cfg,
                 me,
-                list(launch.get("user_claude_args") or []),
+                list(user_args or []),
                 mode=self.mode,
+                client=client,
             )
             return True
         except (ApiError, OSError) as exc:
@@ -3376,6 +3653,17 @@ class Agent:
         return 0
 
     def _handle_handoff(self, to, force: bool) -> None:
+        if self.client != "claude":
+            self._send(
+                {
+                    "t": "chat_error",
+                    "message": (
+                        "chat/TUI handoff is not supported for opencode sessions"
+                    ),
+                    "retryable": False,
+                }
+            )
+            return
         if to not in ("chat", "tui", "terminal"):
             self._send(
                 {"t": "chat_error", "message": "mode must be chat or tui", "retryable": False}
@@ -4537,13 +4825,23 @@ class ChatRunner:
         except OSError:
             pass
 
-    def _emit(self, kind: str, payload: dict, *, turn_id: str | None = None) -> dict:
+    def _emit(
+        self,
+        kind: str,
+        payload: dict,
+        *,
+        turn_id: str | None = None,
+        event_id: str | None = None,
+    ) -> dict:
         payload = self._cap_event(kind, payload)
         with self.emit_lock:
             self.seq += 1
             seq = self.seq
             event = {
-                "event_id": f"{self.epoch}:{seq}",
+                # A relay backend with stable upstream ids can supply one so a
+                # replay after a restart dedupes in the hub.  Claude keeps the
+                # per-run epoch:seq id.
+                "event_id": event_id or f"{self.epoch}:{seq}",
                 "local_seq": seq,
                 "epoch": self.epoch,
                 "kind": kind,
@@ -5797,7 +6095,1244 @@ class ChatRunner:
 
 
 def cmd_chat(args: argparse.Namespace) -> int:
+    """Run the structured-chat backend selected by the launch file."""
+    try:
+        launch = read_json(os.path.abspath(args.launch), {}) or {}
+    except (OSError, ValueError):
+        launch = {}
+    if normalize_client(launch.get("client")) == "opencode":
+        return OpenCodeChatRunner(args).run()
     return ChatRunner(args).run()
+
+
+# --------------------------------------------------------------------------
+# opencode structured chat runner (__opencode_chat, Tier 3)
+# --------------------------------------------------------------------------
+OPENCODE_CHAT_EVENT_LIMIT = 5000
+
+# opencode's built-in tool ids are lowercase and its inputs use camelCase;
+# the web tool cards were written for Claude's names/snake_case.  Normalize
+# the common built-ins so the cards get their summaries and bodies.
+OPENCODE_TOOL_ALIASES = {
+    "bash": "Bash",
+    "read": "Read",
+    "edit": "Edit",
+    "write": "Write",
+    "grep": "Grep",
+    "glob": "Glob",
+    "webfetch": "WebFetch",
+    "websearch": "WebSearch",
+    "task": "Task",
+    "todowrite": "TodoWrite",
+    "multiedit": "MultiEdit",
+}
+
+
+def normalize_opencode_tool(name: str, tool_input: object) -> tuple[str, object]:
+    mapped = OPENCODE_TOOL_ALIASES.get(str(name or "").lower(), name)
+    if not isinstance(tool_input, dict):
+        return mapped, tool_input
+    normalized: dict = {}
+    for key, value in tool_input.items():
+        if isinstance(key, str) and re.search(r"[A-Z]", key):
+            normalized[re.sub(r"(?<!^)(?=[A-Z])", "_", key).lower()] = value
+        else:
+            normalized[key] = value
+    return mapped, normalized
+
+
+class OpenCodeChatRunner(ChatRunner):
+    """Drive a private `opencode serve` and normalize its events for the hub.
+
+    The socket/agent/durable-event plumbing is inherited from ChatRunner; this
+    class replaces the Claude child with a loopback HTTP+SSE server and maps
+    opencode 2.4.3 v2 events onto the existing chat event kinds.  Tier 3 v1
+    covers text, reasoning and tools; approvals are auto-approved with a
+    durable notice, forms are cancelled, and rewind/handoff are refused.
+    """
+
+    def __init__(self, args: argparse.Namespace):
+        super().__init__(args)
+        self.client = "opencode"
+        self.client_version = str(self.launch.get("client_version") or "")
+        self.client_session_id = str(self.launch.get("client_session_id") or "")
+        self.claude_session_id = self.client_session_id
+        self.opencode_bin = str(self.launch.get("opencode_bin") or "")
+        self.opencode_config = str(self.launch.get("opencode_config") or "")
+        base = os.path.join(state_dir(), f"opencode-chat-{self.session_id}")
+        self.opencode_dirs = {
+            "data": str(self.launch.get("opencode_data") or os.path.join(base, "data")),
+            "state": str(self.launch.get("opencode_state") or os.path.join(base, "state")),
+            "cache": str(self.launch.get("opencode_cache") or os.path.join(base, "cache")),
+            "config": str(
+                self.launch.get("opencode_config_home") or os.path.join(base, "config")
+            ),
+            "log": str(self.launch.get("opencode_log") or os.path.join(base, "serve.log")),
+        }
+        self.capabilities = {
+            "client": "opencode",
+            "chat": True,
+            "chat_version": 1,
+            "rewind": False,
+            "handoff": False,
+            "approvals": False,
+            "forms": False,
+            "images": False,
+            "usage": False,
+        }
+        self.model = str(self.launch.get("model") or self.model)
+        self.permission_mode = ""
+
+        self.port = 0
+        self.password = ""
+        self.http: OpencodeClient | None = None
+        self._sse_stop = threading.Event()
+        self._sse_generation = 0
+        self._sse_conn: http.client.HTTPConnection | None = None
+        self._sse_resp: http.client.HTTPResponse | None = None
+        self._sse_sock: socket.socket | None = None
+        self._work: queue.Queue = queue.Queue(maxsize=128)
+        self._worker_thread: threading.Thread | None = None
+        self._seen: collections.OrderedDict[str, None] = collections.OrderedDict()
+        self._message_started: set[str] = set()
+        self._message_open: set[str] = set()
+        self._tool_names: dict[str, str] = {}
+        self._tool_inputs: dict[str, str] = {}
+        self._tool_blocks: dict[str, int] = {}
+        self._last_text = ""
+        self._turn_result_emitted = False
+        self._interrupt_error_emitted = False
+        self._event_base = ""
+        self._event_emit_count = 0
+
+    # -------------------------------------------------------------- lifecycle
+    def _emit(
+        self,
+        kind: str,
+        payload: dict,
+        *,
+        turn_id: str | None = None,
+        event_id: str | None = None,
+    ) -> dict:
+        """Give events derived from one opencode event deterministic ids.
+
+        `oc:<evt_id>:<kind>:<n>` survives a runner restart, so a durable
+        replay cannot duplicate a row the hub already stored.
+        """
+        if event_id is None and self._event_base:
+            event_id = f"{self._event_base}:{kind}:{self._event_emit_count}"
+            self._event_emit_count += 1
+        return super()._emit(kind, payload, turn_id=turn_id, event_id=event_id)
+
+    def _hello_ok(self) -> dict:
+        payload = super()._hello_ok()
+        payload.update(
+            {
+                "client": self.client,
+                "client_version": self.client_version,
+                "client_session_id": self.client_session_id,
+                "claude_session_id": self.client_session_id,
+                "permission_mode": "",
+                "capabilities": self.capabilities,
+            }
+        )
+        return payload
+
+    def _state_payload(self) -> dict:
+        return {
+            "t": "state",
+            "status": self.status,
+            "model": self.model,
+            "permission_mode": "",
+            "capabilities": self.capabilities,
+            "claude_session_id": self.client_session_id,
+            "client_session_id": self.client_session_id,
+            "turn_id": self.turn_id,
+        }
+
+    def _persist_session_id(self, session_id: str) -> None:
+        self.client_session_id = session_id
+        self.claude_session_id = session_id
+        self.launch["client_session_id"] = session_id
+        try:
+            write_json(self.paths["launch"], self.launch, mode=0o600)
+        except OSError:
+            pass
+
+    def _child_env(self) -> dict:
+        env = dict(os.environ)
+        for key in (
+            "OPENCODE_CONFIG_CONTENT",
+            "OPENCODE_CLI_CONFIG_CONTENT",
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_MODEL",
+            "ANTHROPIC_SMALL_FAST_MODEL",
+            "CLAUDE_CODE_MAX_CONTEXT_TOKENS",
+            "CLAUDE_CODE_USE_BEDROCK",
+            "CLAUDE_CODE_USE_VERTEX",
+            "CLAUDE_CODE_USE_FOUNDRY",
+        ):
+            env.pop(key, None)
+        cfg = read_json(self.config_file, {}) or {}
+        env["OPENCLODDIE_API_KEY"] = str(cfg.get("api_key") or "")
+        env["OPENCLODDIE_CONFIG"] = os.path.abspath(self.config_file)
+        env["OPENCLODDIE_SESSION_ID"] = self.session_id
+        env["OPENCODE_CONFIG"] = self.opencode_config
+        env["OPENCODE_CONFIG_PROJECT_DISABLE"] = "1"
+        env["OPENCODE_DISABLE_MODELS_FETCH"] = "1"
+        env["OPENCODE_DISABLE_FREE_MODELS"] = "1"
+        env["OPENCODE_DISABLE_AUTOUPDATE"] = "1"
+        # Never log this value; it only guards the loopback server.
+        env["OPENCODE_PASSWORD"] = self.password
+        for key, path in (
+            ("XDG_DATA_HOME", self.opencode_dirs["data"]),
+            ("XDG_STATE_HOME", self.opencode_dirs["state"]),
+            ("XDG_CACHE_HOME", self.opencode_dirs["cache"]),
+            ("XDG_CONFIG_HOME", self.opencode_dirs["config"]),
+        ):
+            os.makedirs(path, mode=0o700, exist_ok=True)
+            env[key] = path
+        return env
+
+    def _spawn_child(self) -> bool:
+        with self.spawn_lock:
+            if self.stop_event.is_set() or self.dormant:
+                return False
+            try:
+                bin_path = self.opencode_bin or find_opencode_bin(self.cfg)
+                require_opencode_version(bin_path)
+            except SystemExit as exc:
+                message = str(exc)
+                self._log(message)
+                self._send_agent({"t": "error", "message": message, "retryable": False})
+                self.stop_reason = "no-opencode"
+                self.stop_event.set()
+                return False
+            if not self.opencode_config or not os.path.exists(self.opencode_config):
+                message = (
+                    "opencode config is missing; rerun `opencloddie run` to regenerate it"
+                )
+                self._log(message)
+                self._send_agent({"t": "error", "message": message, "retryable": False})
+                self.stop_reason = "no-opencode"
+                self.stop_event.set()
+                return False
+            self._sse_stop.clear()
+            self._sse_generation += 1
+            generation = self._sse_generation
+            self.port = free_loopback_port()
+            self.password = secrets.token_urlsafe(32)
+            self.http = OpencodeClient(self.port, self.password)
+            self._message_started.clear()
+            self._message_open.clear()
+            self._last_text = ""
+            self._turn_result_emitted = False
+            env = self._child_env()
+            log_path = self.opencode_dirs["log"]
+            os.makedirs(os.path.dirname(log_path), mode=0o700, exist_ok=True)
+            try:
+                log_fh = open(log_path, "ab", buffering=0)
+            except OSError:
+                log_fh = None
+            try:
+                proc = subprocess.Popen(
+                    [
+                        bin_path,
+                        "serve",
+                        "--hostname",
+                        "127.0.0.1",
+                        "--port",
+                        str(self.port),
+                    ],
+                    cwd=str(self.launch.get("cwd") or os.getcwd()),
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=log_fh if log_fh is not None else subprocess.DEVNULL,
+                    stderr=subprocess.STDOUT if log_fh is not None else subprocess.DEVNULL,
+                    start_new_session=True,
+                    close_fds=True,
+                )
+            except (OSError, ValueError) as exc:
+                if log_fh is not None:
+                    log_fh.close()
+                self._log(f"cannot start opencode serve: {exc}")
+                self._send_agent(
+                    {
+                        "t": "error",
+                        "message": f"cannot start opencode serve: {exc}",
+                        "retryable": True,
+                    }
+                )
+                self._set_status("error")
+                return False
+            finally:
+                if log_fh is not None:
+                    log_fh.close()
+            with self.child_lock:
+                self.child_generation += 1
+                self.child_started = time.monotonic()
+                self.proc = proc
+                self.stdin_queue = None
+            with self.exit_lock:
+                self.exit_emitted = False
+            threading.Thread(
+                target=self._watch_child,
+                args=(self.child_generation, proc),
+                name="opencode-watch",
+                daemon=True,
+            ).start()
+            self._set_status("starting", force=True)
+            if not self._wait_ready(proc):
+                return False
+            if not self._ensure_session():
+                self._stop_child_process()
+                return False
+            self._cancel_pending_forms()
+            self._start_worker()
+            threading.Thread(
+                target=self._sse_loop,
+                args=(generation,),
+                name="opencode-sse",
+                daemon=True,
+            ).start()
+            self._emit(
+                "system_init",
+                {
+                    "session_id": self.client_session_id,
+                    "model": self.model,
+                    "tools": [],
+                    "mcp_servers": [],
+                    "capabilities": self.capabilities,
+                    "permission_mode": "",
+                },
+                event_id=f"oc:{self.client_session_id}:system_init",
+            )
+            if not self.turn_active:
+                self._set_status("idle", force=True)
+            self._log(f"started opencode serve pid {proc.pid} on 127.0.0.1:{self.port}")
+            queued = []
+            while self.queued_inputs:
+                queued.append(self.queued_inputs.popleft())
+            for message in queued:
+                self._on_input(message)
+            return True
+
+    def _wait_ready(self, proc: subprocess.Popen) -> bool:
+        assert self.http is not None
+        deadline = time.monotonic() + OPENCODE_CHAT_READY_TIMEOUT
+        while time.monotonic() < deadline:
+            if self.stop_event.is_set():
+                return False
+            if proc.poll() is not None:
+                message = (
+                    f"opencode serve exited during startup ({proc.returncode}); "
+                    "see the session log"
+                )
+                self._log(message)
+                self._emit("error", {"message": message, "retryable": False})
+                self._send_agent({"t": "error", "message": message, "retryable": False})
+                self.stop_reason = "no-opencode"
+                self.stop_event.set()
+                return False
+            try:
+                status, data = self.http.json("GET", "/api/info", timeout=2)
+            except (OSError, http.client.HTTPException):
+                status = 0
+                data = {}
+            if status == 200:
+                version = str(data.get("version") or "")
+                if version:
+                    self._log(f"opencode serve reports {version}")
+                return True
+            time.sleep(0.2)
+        message = "opencode serve did not become ready in time"
+        self._log(message)
+        self._emit("error", {"message": message, "retryable": True})
+        self._send_agent({"t": "error", "message": message, "retryable": True})
+        return False
+
+    def _ensure_session(self) -> bool:
+        assert self.http is not None
+        session_id = self.client_session_id
+        body: dict = {}
+        if session_id:
+            body["id"] = session_id
+        if self.model:
+            body["model"] = {"providerID": "opencloddie", "id": self.model}
+        try:
+            status, data = self.http.json("POST", "/api/session", body, timeout=30)
+            if status == 400 and "model" in body:
+                # The exact Model.Ref shape is less important than a working
+                # session; fall back to the config's default model.
+                body.pop("model", None)
+                status, data = self.http.json("POST", "/api/session", body, timeout=30)
+        except (OSError, http.client.HTTPException) as exc:
+            message = f"cannot create the opencode session: {exc}"
+            self._log(message)
+            self._send_agent({"t": "error", "message": message, "retryable": True})
+            return False
+        payload = data.get("data") if isinstance(data.get("data"), dict) else {}
+        if status == 200:
+            new_id = str(payload.get("id") or session_id or "")
+        elif status == 409 and session_id:
+            try:
+                get_status, get_data = self.http.json(
+                    "GET", f"/api/session/{session_id}", timeout=15
+                )
+            except (OSError, http.client.HTTPException):
+                get_status, get_data = 0, {}
+            got = get_data.get("data") if isinstance(get_data.get("data"), dict) else {}
+            new_id = str(got.get("id") or "") if get_status == 200 else ""
+        else:
+            new_id = ""
+        if not new_id:
+            message = f"cannot create the opencode session (HTTP {status})"
+            self._log(message)
+            self._send_agent({"t": "error", "message": message, "retryable": True})
+            return False
+        if new_id != self.client_session_id:
+            self._persist_session_id(new_id)
+        return True
+
+    def _cancel_pending_forms(self) -> None:
+        """Cancel forms left over from before a restart; v1 cannot render them."""
+        if self.http is None or not self.client_session_id:
+            return
+        try:
+            status, data = self.http.json(
+                "GET", f"/api/session/{self.client_session_id}/form", timeout=10
+            )
+        except (OSError, http.client.HTTPException):
+            return
+        if status != 200:
+            return
+        for item in data.get("data") or []:
+            form = item.get("form") if isinstance(item, dict) else None
+            form = form if isinstance(form, dict) else item
+            if not isinstance(form, dict):
+                continue
+            form_id = str(form.get("id") or "")
+            if not form_id:
+                continue
+            try:
+                self.http.request(
+                    "DELETE",
+                    f"/api/session/{self.client_session_id}/form/{form_id}",
+                    timeout=10,
+                )
+            except (OSError, http.client.HTTPException):
+                continue
+            self._emit(
+                "notice",
+                {
+                    "message": (
+                        "An interactive form left over from before the restart "
+                        "was cancelled; forms are not supported yet"
+                    )
+                },
+                event_id=f"oc:{self.client_session_id}:form-cancel:{form_id}",
+            )
+
+    def _start_worker(self) -> None:
+        with self.child_lock:
+            if self._worker_thread is not None and self._worker_thread.is_alive():
+                return
+            self._worker_thread = threading.Thread(
+                target=self._worker_loop, name="opencode-work", daemon=True
+            )
+            self._worker_thread.start()
+
+    def _worker_loop(self) -> None:
+        while not self.stop_event.is_set():
+            try:
+                op, payload = self._work.get(timeout=0.5)
+            except queue.Empty:
+                continue
+            try:
+                if op == "prompt":
+                    self._post_prompt(payload)
+                elif op == "permission":
+                    self._reply_permission(payload)
+                elif op == "form":
+                    self._cancel_form(payload)
+                elif op == "interrupt":
+                    self._post_interrupt()
+            except (OSError, ValueError, http.client.HTTPException) as exc:
+                message = f"opencode {op} failed: {type(exc).__name__}: {exc}"
+                self._log(message)
+                self._emit("error", {"message": message, "retryable": True})
+                if (
+                    op == "prompt"
+                    and payload.get("new_turn")
+                    and not self._turn_result_emitted
+                ):
+                    self.turn_active = False
+                    self._set_status("idle", force=True)
+
+    def _post_prompt(self, payload: dict) -> None:
+        assert self.http is not None
+        if not self.client_session_id:
+            return
+        body = {"id": str(payload.get("id") or ""), "text": str(payload.get("text") or "")}
+        status, data = self.http.json(
+            "POST", f"/api/session/{self.client_session_id}/prompt", body, timeout=60
+        )
+        if status != 200:
+            message = f"opencode rejected the prompt (HTTP {status})"
+            self._log(message)
+            self._emit("error", {"message": message, "retryable": True})
+            if payload.get("new_turn") and not self._turn_result_emitted:
+                self.turn_active = False
+                self._set_status("idle", force=True)
+
+    def _reply_permission(self, payload: dict) -> None:
+        assert self.http is not None
+        permission_id = str(payload.get("id") or "")
+        if not permission_id or not self.client_session_id:
+            return
+        status, _ = self.http.json(
+            "POST",
+            f"/api/session/{self.client_session_id}/permission/{permission_id}/reply",
+            {"decision": "once"},
+            timeout=30,
+        )
+        if status not in (200, 204):
+            self._emit(
+                "notice",
+                {
+                    "message": (
+                        f"Could not auto-approve permission {permission_id} "
+                        f"(HTTP {status}); the tool may wait"
+                    )
+                },
+            )
+
+    def _cancel_form(self, payload: dict) -> None:
+        assert self.http is not None
+        form_id = str(payload.get("id") or "")
+        if not form_id or not self.client_session_id:
+            return
+        self.http.request(
+            "DELETE",
+            f"/api/session/{self.client_session_id}/form/{form_id}",
+            timeout=15,
+        )
+
+    def _post_interrupt(self) -> None:
+        assert self.http is not None
+        if not self.client_session_id:
+            return
+        self.http.json(
+            "POST",
+            f"/api/session/{self.client_session_id}/interrupt?resume=false",
+            timeout=15,
+        )
+
+    def _watch_child(self, generation: int, proc: subprocess.Popen) -> None:
+        code = proc.wait()
+        with self.child_lock:
+            if generation != self.child_generation:
+                return
+            self.proc = None
+        self._sse_stop.set()
+        self._close_sse()
+        if self.stop_event.is_set():
+            self._emit_exit(code, self.stop_reason or "stop")
+            return
+        uptime = time.monotonic() - self.child_started
+        if uptime > 60:
+            self.crash_count = 0
+            self.restart_times.clear()
+        self._emit_exit(code, "exit")
+        self._flush_deltas(force=True)
+        self.turn_active = False
+        if not self.auto_restart:
+            self._set_status("error")
+            return
+        if not self._can_restart():
+            message = "opencode serve exited repeatedly; automatic restart is disabled"
+            self._log(message)
+            self._emit("error", {"message": message, "retryable": False})
+            self._send_agent({"t": "error", "message": message, "retryable": False})
+            self._set_status("error")
+            self.dormant = True
+            return
+        self.crash_count += 1
+        self.restart_times.append(time.monotonic())
+        delay = min(4, 2 ** max(0, self.crash_count - 1))
+        self._set_status("error")
+        self._emit(
+            "error",
+            {
+                "message": f"opencode serve exited ({code}); restarting in {delay}s",
+                "retryable": True,
+            },
+        )
+        self._send_agent(
+            {
+                "t": "error",
+                "message": f"opencode serve exited ({code}); restarting in {delay}s",
+                "retryable": True,
+            }
+        )
+        if self.stop_event.wait(delay):
+            return
+        self._spawn_child()
+
+    def _sse_loop(self, generation: int) -> None:
+        backoff = 0.5
+        while (
+            not self.stop_event.is_set()
+            and not self._sse_stop.is_set()
+            and generation == self._sse_generation
+        ):
+            conn = None
+            resp = None
+            sock = None
+            try:
+                if self.http is None:
+                    return
+                conn, resp, sock = self.http.stream("/api/event")
+                if resp.status != 200:
+                    raise OSError(f"event stream returned HTTP {resp.status}")
+                self._sse_conn = conn
+                self._sse_resp = resp
+                self._sse_sock = sock
+                decoder = OpencodeSSE()
+                while (
+                    not self.stop_event.is_set()
+                    and not self._sse_stop.is_set()
+                    and generation == self._sse_generation
+                ):
+                    chunk = resp.read1(8192)
+                    if not chunk:
+                        break
+                    for frame in decoder.feed(chunk):
+                        event = opencode_event_from_frame(frame)
+                        if event is not None:
+                            self._on_opencode_event(event)
+                backoff = 0.5
+            except (OSError, ValueError, http.client.HTTPException) as exc:
+                if not self.stop_event.is_set() and not self._sse_stop.is_set():
+                    self._log(f"opencode event stream: {type(exc).__name__}: {exc}")
+            finally:
+                # Only clear the slots if they still hold this generation's
+                # objects; a reconnect may already have installed new ones.
+                if self._sse_conn is conn:
+                    self._sse_conn = None
+                if self._sse_resp is resp:
+                    self._sse_resp = None
+                if self._sse_sock is sock:
+                    self._sse_sock = None
+                if resp is not None:
+                    try:
+                        resp.close()
+                    except Exception:  # noqa: BLE001
+                        pass
+                if conn is not None:
+                    try:
+                        conn.close()
+                    except Exception:  # noqa: BLE001
+                        pass
+            if self.stop_event.wait(backoff):
+                break
+            backoff = min(5.0, backoff * 2)
+
+    def _close_sse(self) -> None:
+        resp, conn, sock = self._sse_resp, self._sse_conn, self._sse_sock
+        self._sse_resp = None
+        self._sse_conn = None
+        self._sse_sock = None
+        shutdown_stream(resp, conn, sock)
+
+    # ---------------------------------------------------------------- events
+    def _seen_before(self, key: str) -> bool:
+        if not key:
+            return False
+        if key in self._seen:
+            return True
+        self._seen[key] = None
+        while len(self._seen) > OPENCODE_CHAT_EVENT_LIMIT:
+            self._seen.popitem(last=False)
+        return False
+
+    def _ensure_message_started(self, message_id: str, model: str | None = None) -> None:
+        if not message_id:
+            return
+        self.current_message_id = message_id
+        if message_id in self._message_started:
+            return
+        self._message_started.add(message_id)
+        self._message_open.add(message_id)
+        self._emit(
+            "message_start",
+            {"message_id": message_id, "model": model or self.model, "usage": {}},
+        )
+
+    def _close_open_messages(self) -> None:
+        for message_id in list(self._message_open):
+            self._message_open.discard(message_id)
+            self._emit(
+                "message_stop",
+                {"message_id": message_id, "stop_reason": ""},
+            )
+
+    @staticmethod
+    def _text_index(ordinal: object) -> int:
+        try:
+            return int(ordinal) * 2
+        except (TypeError, ValueError):
+            return 0
+
+    @staticmethod
+    def _reasoning_index(ordinal: object) -> int:
+        try:
+            return int(ordinal) * 2 + 1
+        except (TypeError, ValueError):
+            return 1
+
+    def _tool_index(self, tool_id: str) -> int:
+        index = self._tool_blocks.get(tool_id)
+        if index is None:
+            index = 100000 + len(self._tool_blocks)
+            self._tool_blocks[tool_id] = index
+        return index
+
+    def _finish_turn(self, subtype: str, is_error: bool, text: str = "") -> None:
+        if self._turn_result_emitted or not self.turn_active:
+            return
+        self._turn_result_emitted = True
+        self._flush_deltas(force=True)
+        self._close_open_messages()
+        self._emit(
+            "result",
+            {
+                "subtype": subtype,
+                "is_error": bool(is_error),
+                "result": text,
+                "session_id": self.client_session_id,
+                "usage": {},
+            },
+        )
+        self.turn_active = False
+        self._interrupt_error_emitted = False
+        self._set_status("idle")
+
+    def _on_opencode_event(self, event: dict) -> None:
+        evt_id = str(event.get("id") or "")
+        previous_base = self._event_base
+        previous_count = self._event_emit_count
+        self._event_base = f"oc:{evt_id}" if evt_id else ""
+        self._event_emit_count = 0
+        try:
+            self._dispatch_opencode_event(event)
+        finally:
+            self._event_base = previous_base
+            self._event_emit_count = previous_count
+
+    def _dispatch_opencode_event(self, event: dict) -> None:
+        etype = str(event.get("type") or "")
+        data = event.get("data")
+        if not isinstance(data, dict):
+            data = {}
+        session_id = str(data.get("sessionID") or "")
+        active = self.client_session_id or ""
+        if session_id and active and session_id != active:
+            return
+        durable = event.get("durable")
+        durable = durable if isinstance(durable, dict) else {}
+        seq = durable.get("seq")
+        key = f"d:{session_id}:{seq}" if seq is not None else ""
+
+        if etype == "permission.asked":
+            permission_id = str(data.get("id") or "")
+            if self._seen_before(f"p:{session_id}:{permission_id}"):
+                return
+            self._on_permission_asked(data)
+            return
+        if etype == "form.created":
+            form = data.get("form")
+            form = form if isinstance(form, dict) else {}
+            form_id = str(form.get("id") or "")
+            if self._seen_before(f"f:{session_id}:{form_id}"):
+                return
+            title = str(form.get("title") or form_id or "form")
+            self._emit(
+                "notice",
+                {"message": f"Interactive form “{title}” is not supported yet; cancelled"},
+            )
+            if form_id:
+                self._enqueue("form", {"id": form_id})
+            return
+        if key and self._seen_before(key):
+            return
+
+        if etype == "session.execution.started":
+            self.turn_active = True
+            self._turn_result_emitted = False
+            if not self.turn_id:
+                self.turn_id = uuid.uuid4().hex
+            self._set_status("thinking")
+        elif etype == "session.step.started":
+            message_id = str(data.get("assistantMessageID") or "")
+            model = data.get("model")
+            model_id = str(model.get("id") or "") if isinstance(model, dict) else ""
+            self._ensure_message_started(message_id, model_id or None)
+            self._set_status("thinking")
+        elif etype == "session.step.ended":
+            message_id = str(data.get("assistantMessageID") or "")
+            self._flush_deltas(force=True)
+            if message_id:
+                self._message_open.discard(message_id)
+                self._emit(
+                    "message_stop",
+                    {
+                        "message_id": message_id,
+                        "stop_reason": str(data.get("finish") or ""),
+                    },
+                )
+        elif etype == "session.step.failed":
+            error = data.get("error")
+            message = (
+                str(error.get("message") or "") if isinstance(error, dict) else ""
+            )
+            if message:
+                self._emit("notice", {"message": f"opencode step failed: {message}"})
+        elif etype == "session.text.started":
+            message_id = str(data.get("assistantMessageID") or "")
+            self._ensure_message_started(message_id)
+            self._set_status("thinking")
+        elif etype == "session.text.delta":
+            message_id = str(data.get("assistantMessageID") or "")
+            self._ensure_message_started(message_id)
+            self._set_status("thinking")
+            self.current_message_id = message_id
+            self._queue_delta(
+                {"parent_tool_use_id": None},
+                self._text_index(data.get("ordinal")),
+                {"type": "text_delta", "text": str(data.get("delta") or "")},
+            )
+        elif etype == "session.text.ended":
+            message_id = str(data.get("assistantMessageID") or "")
+            self._ensure_message_started(message_id)
+            self._flush_deltas(force=True)
+            text = str(data.get("text") or "")
+            self._last_text = text
+            self._emit(
+                "assistant_block",
+                {
+                    "message_id": message_id,
+                    "block_index": self._text_index(data.get("ordinal")),
+                    "block": {"type": "text", "text": text},
+                    "parent_tool_use_id": None,
+                    "uuid": message_id,
+                },
+            )
+        elif etype == "session.reasoning.started":
+            message_id = str(data.get("assistantMessageID") or "")
+            self._ensure_message_started(message_id)
+            self._set_status("thinking")
+        elif etype == "session.reasoning.delta":
+            message_id = str(data.get("assistantMessageID") or "")
+            self._ensure_message_started(message_id)
+            self._set_status("thinking")
+            self.current_message_id = message_id
+            self._queue_delta(
+                {"parent_tool_use_id": None},
+                self._reasoning_index(data.get("ordinal")),
+                {"type": "thinking_delta", "thinking": str(data.get("delta") or "")},
+            )
+        elif etype == "session.reasoning.ended":
+            message_id = str(data.get("assistantMessageID") or "")
+            self._ensure_message_started(message_id)
+            self._flush_deltas(force=True)
+            self._emit(
+                "assistant_block",
+                {
+                    "message_id": message_id,
+                    "block_index": self._reasoning_index(data.get("ordinal")),
+                    "block": {"type": "thinking", "thinking": str(data.get("text") or "")},
+                    "parent_tool_use_id": None,
+                    "uuid": message_id,
+                },
+            )
+        elif etype == "session.tool.input.started":
+            tool_id = str(data.get("id") or "")
+            if tool_id:
+                self._tool_names[tool_id] = str(data.get("name") or "tool")
+            self._set_status("tool")
+        elif etype == "session.tool.input.ended":
+            tool_id = str(data.get("id") or "")
+            if tool_id:
+                self._tool_inputs[tool_id] = str(data.get("text") or "")
+        elif etype == "session.tool.called":
+            self._on_tool_called(data)
+        elif etype == "session.tool.success":
+            self._on_tool_result(data, is_error=False)
+        elif etype == "session.tool.failed":
+            self._on_tool_result(data, is_error=True)
+        elif etype == "session.retry.scheduled":
+            error = data.get("error")
+            message = (
+                str(error.get("message") or "") if isinstance(error, dict) else ""
+            )
+            attempt = data.get("attempt")
+            self._emit(
+                "notice",
+                {
+                    "message": (
+                        f"opencode retrying ({attempt}): {message}"
+                        if message
+                        else f"opencode retrying ({attempt})"
+                    )
+                },
+            )
+            self._set_status("retrying")
+        elif etype == "session.compaction.ended":
+            self._emit(
+                "compact_boundary",
+                {"trigger": str(data.get("reason") or "")},
+            )
+        elif etype == "session.execution.succeeded":
+            self._finish_turn("success", False, self._last_text)
+        elif etype == "session.execution.failed":
+            error = data.get("error")
+            message = (
+                str(error.get("message") or "") if isinstance(error, dict) else ""
+            )
+            self._finish_turn("error", True, message)
+        elif etype == "session.execution.interrupted":
+            if self._interrupt_error_emitted:
+                self._turn_result_emitted = True
+                self._close_open_messages()
+                self.turn_active = False
+                self._set_status("idle")
+            else:
+                self._finish_turn(
+                    "interrupted", False, str(data.get("reason") or "interrupted")
+                )
+        elif etype == "session.idle":
+            if self.turn_active and not self._turn_result_emitted:
+                self._finish_turn("success", False, self._last_text)
+            else:
+                self._flush_deltas(force=True)
+                self._close_open_messages()
+                self._set_status("idle")
+
+    def _on_permission_asked(self, data: dict) -> None:
+        permission_id = str(data.get("id") or "")
+        action = str(data.get("action") or "permission")
+        resources = data.get("resources")
+        detail = ""
+        if isinstance(resources, list) and resources:
+            shown = ", ".join(str(item) for item in resources[:3])
+            detail = f" ({shown})"
+        self._emit(
+            "notice",
+            {"message": f"Auto-approved {action}{detail}"},
+        )
+        if permission_id:
+            self._enqueue("permission", {"id": permission_id})
+
+    def _on_tool_called(self, data: dict) -> None:
+        tool_id = str(data.get("id") or "")
+        if not tool_id:
+            return
+        message_id = str(data.get("assistantMessageID") or "")
+        self._ensure_message_started(message_id)
+        name = self._tool_names.get(tool_id) or "tool"
+        tool_input = data.get("input")
+        if not isinstance(tool_input, dict) or not tool_input:
+            raw = self._tool_inputs.get(tool_id) or ""
+            try:
+                parsed = json.loads(raw) if raw else {}
+            except (TypeError, ValueError):
+                parsed = {}
+            tool_input = parsed if isinstance(parsed, dict) else {}
+        name, tool_input = normalize_opencode_tool(name, tool_input)
+        self._emit(
+            "assistant_block",
+            {
+                "message_id": message_id,
+                "block_index": self._tool_index(tool_id),
+                "block": {
+                    "type": "tool_use",
+                    "id": tool_id,
+                    "name": name,
+                    "input": tool_input,
+                },
+                "parent_tool_use_id": None,
+                "uuid": tool_id,
+            },
+        )
+        self._set_status("tool")
+
+    def _on_tool_result(self, data: dict, *, is_error: bool) -> None:
+        tool_id = str(data.get("id") or "")
+        if not tool_id:
+            return
+        parts: list[str] = []
+        content = data.get("content")
+        if isinstance(content, list):
+            for item in content:
+                if not isinstance(item, dict):
+                    continue
+                if item.get("type") == "text":
+                    parts.append(str(item.get("text") or ""))
+                elif item.get("type") == "file":
+                    name = item.get("name") or item.get("uri") or "file"
+                    parts.append(f"[{name} ({item.get('mime') or 'file'})]")
+        if is_error:
+            error = data.get("error")
+            message = (
+                str(error.get("message") or "") if isinstance(error, dict) else ""
+            )
+            if message:
+                parts.insert(0, message)
+        payload = self._cap_tool_result(
+            {
+                "tool_use_id": tool_id,
+                "content": "\n".join(part for part in parts if part),
+                "is_error": bool(is_error),
+                "parent_tool_use_id": None,
+                "uuid": tool_id,
+            }
+        )
+        self._emit("tool_result", payload)
+        self._set_status("thinking")
+
+    # --------------------------------------------------------------- commands
+    def _enqueue(self, op: str, payload: dict) -> None:
+        try:
+            self._work.put_nowait((op, payload))
+        except queue.Full:
+            self._log(f"opencode work queue is full; dropping {op}")
+
+    @staticmethod
+    def _input_text(content: object) -> str | None:
+        if isinstance(content, str):
+            return content
+        if isinstance(content, list):
+            parts: list[str] = []
+            for block in content:
+                if not isinstance(block, dict):
+                    continue
+                if block.get("type") == "image":
+                    return None
+                if block.get("type") == "text":
+                    parts.append(str(block.get("text") or ""))
+            return "\n".join(part for part in parts if part)
+        return None
+
+    def _on_input(self, message: dict) -> None:
+        content = message.get("content")
+        text = self._input_text(content)
+        if text is None:
+            # A durable row, not a chat_error: an unsupported attachment must
+            # not move the whole session to the error state.
+            self._emit(
+                "error",
+                {
+                    "message": (
+                        "opencode chat currently supports text only; "
+                        "image attachments are not available yet"
+                    ),
+                    "retryable": False,
+                },
+            )
+            # The hub optimistically moved to "thinking" for this input.
+            if not self.turn_active and self.status not in CHAT_BUSY_STATUSES:
+                self._set_status("idle", force=True)
+            return
+        if text.strip() in ("/clear", "/new"):
+            self._clear_conversation()
+            return
+        with self.child_lock:
+            proc = self.proc
+        if self.dormant or self.stop_event.is_set():
+            self._emit(
+                "error",
+                {"message": "chat runtime is not running", "retryable": True},
+            )
+            self._set_status(self.status, force=True)
+            return
+        if proc is None or proc.poll() is not None or self.http is None:
+            self.queued_inputs.append(dict(message))
+            self._log("queued input until opencode is running")
+            return
+        # opencode accepts prompts while a turn is running and delivers them
+        # afterwards (steering/inbox), so do not reject; emit the user bubble
+        # immediately and let the next execution.started take over.
+        new_turn = not self.turn_active
+        if new_turn:
+            self.turn_id = uuid.uuid4().hex
+            self.turn_active = True
+            self.turn_aborted = False
+            self._turn_result_emitted = False
+            self._interrupt_error_emitted = False
+            self._last_text = ""
+        self._emit(
+            "user_message",
+            {
+                "content": text or content,
+                "uuid": uuid.uuid4().hex,
+                "is_replay": False,
+                "checkpoint": False,
+                "client_msg_id": message.get("client_msg_id"),
+            },
+        )
+        self._set_status("thinking")
+        self._enqueue(
+            "prompt",
+            {
+                "id": "msg_" + secrets.token_hex(12),
+                "text": text,
+                "new_turn": new_turn,
+            },
+        )
+
+    def _clear_conversation(self) -> None:
+        if self.turn_active or self.status in CHAT_BUSY_STATUSES:
+            self._emit(
+                "error",
+                {
+                    "message": "interrupt the running turn before /clear",
+                    "retryable": False,
+                },
+            )
+            return
+        if self.http is None or self.client_session_id == "":
+            self._emit(
+                "error",
+                {"message": "chat runtime is not running", "retryable": True},
+            )
+            self._set_status(self.status, force=True)
+            return
+        new_id = "ses" + secrets.token_hex(12)
+        body: dict = {"id": new_id}
+        if self.model:
+            body["model"] = {"providerID": "opencloddie", "id": self.model}
+        try:
+            status, data = self.http.json("POST", "/api/session", body, timeout=30)
+            if status == 400 and "model" in body:
+                body.pop("model", None)
+                status, data = self.http.json("POST", "/api/session", body, timeout=30)
+        except (OSError, http.client.HTTPException) as exc:
+            self._emit(
+                "error",
+                {
+                    "message": f"could not start a new opencode session: {exc}",
+                    "retryable": True,
+                },
+            )
+            self._set_status("idle", force=True)
+            return
+        payload = data.get("data") if isinstance(data.get("data"), dict) else {}
+        if status != 200:
+            self._emit(
+                "error",
+                {
+                    "message": f"could not start a new opencode session (HTTP {status})",
+                    "retryable": True,
+                },
+            )
+            self._set_status("idle", force=True)
+            return
+        new_id = str(payload.get("id") or new_id)
+        self._persist_session_id(new_id)
+        self._message_started.clear()
+        self._message_open.clear()
+        self._tool_names.clear()
+        self._tool_inputs.clear()
+        self._tool_blocks.clear()
+        self.turn_active = False
+        self.turn_id = ""
+        self._emit(
+            "conversation_reset",
+            {"trigger": "clear", "conversation_id": new_id, "session_id": new_id},
+            event_id=f"oc:{new_id}:reset",
+        )
+        self._emit(
+            "result",
+            {
+                "subtype": "success",
+                "is_error": False,
+                "result": "",
+                "session_id": new_id,
+                "usage": {},
+                "local_command": "clear",
+            },
+            event_id=f"oc:{new_id}:clear-result",
+        )
+        # The hub optimistically moved to "thinking" for the input, while this
+        # runner was already idle; force the correction through.
+        self._set_status("idle", force=True)
+
+    def _interrupt(self) -> None:
+        if self.status not in CHAT_BUSY_STATUSES and not self.turn_active:
+            self._emit(
+                "error",
+                {"message": "no turn is running", "retryable": False},
+                event_id=f"oc:{self.client_session_id}:interrupt-idle",
+            )
+            return
+        self.turn_aborted = True
+        self._interrupt_error_emitted = True
+        self._turn_result_emitted = True
+        self._emit(
+            "error",
+            {"message": "interrupted", "retryable": True},
+            event_id=f"oc:{self.turn_id or self.client_session_id}:interrupt",
+        )
+        self._close_open_messages()
+        self.turn_active = False
+        self._set_status("idle")
+        self._enqueue("interrupt", {})
+
+    def _on_config(self, message: dict) -> None:
+        self._emit(
+            "error",
+            {
+                "message": "permission mode is not configurable for opencode chat",
+                "retryable": False,
+            },
+        )
+
+    def _on_rewind(self, message: dict) -> None:
+        self._emit(
+            "rewind",
+            {
+                "checkpoint_uuid": "",
+                "ok": False,
+                "message": "rewind is not supported for opencode sessions",
+            },
+        )
+
+    def _handle_agent_message(self, message: dict) -> None:
+        kind = message.get("t")
+        if kind == "handoff":
+            self._emit(
+                "error",
+                {
+                    "message": (
+                        "chat/TUI handoff is not supported for opencode sessions"
+                    ),
+                    "retryable": False,
+                },
+            )
+            return
+        if kind == "rewind":
+            self._on_rewind(message)
+            return
+        if kind == "config":
+            self._on_config(message)
+            return
+        super()._handle_agent_message(message)
+
+    def _cleanup(self) -> None:
+        self._sse_stop.set()
+        self._close_sse()
+        super()._cleanup()
 
 
 # --------------------------------------------------------------------------

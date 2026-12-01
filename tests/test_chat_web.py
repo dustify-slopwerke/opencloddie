@@ -426,6 +426,7 @@ class ChatWebTest(unittest.TestCase):
                 "pending": 1,
                 "unread": 1,
                 "last_seq": seq,
+                "handoff": True,
             },
         )
 

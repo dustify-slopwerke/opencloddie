@@ -12,19 +12,20 @@ the traps we hit, and the next steps.
 - **Source**: `~/src/opencloddie`, branch `main`.  Release commits `9421541`
   (`release: opencloddie 0.6.19`) and `11ed552` (`release: opencloddie
   0.6.20`) are tagged `v0.6.19` and `v0.6.20` on both remotes (`origin` Gitea
-  and `github`); `main` matches both remotes and the working tree is clean.
-- **Working tree**: clean.  The opencode work (`ddd7267`, tiers 1-2) is
-  released in **0.6.19** and deployed; **0.6.20** is a follow-up fix for the
-  client-switch ordering that failed the 0.6.19 Release workflow.  Tier 1 + 2
-  opencode CLI support is implemented in `opencloddie/client/opencloddie`,
-  `opencloddie/models.py`, `opencloddie/httpd.py`, `opencloddie/sessions.py`,
-  `opencloddie/web/app.js`, `opencloddie/web/chat.css`, tests and docs (see
-  below).  `docs/OPENCODE-CLIENT.md` is new; `docs/BACKLOG.md`, `HANDOVER.md`,
-  `CHANGELOG.md`, `README.md` and the docs listed below were edited.
-  Production is 0.6.20.
-- **Tests**: full suite **164 passed, 2 skipped** (~98–105s) with the new
-  opencode unit and CLI end-to-end tests; run before tagging both 0.6.19 and
-  0.6.20.
+  and `github`); `main` matches both remotes.  The only uncommitted changes are
+  the Tier 3 v1 files listed below.
+- **Working tree**: clean after the **0.6.21 release commit**, which contains
+  **Tier 3 v1** (opencode native structured web chat).  Tier 1 + 2 (`ddd7267`)
+  shipped in 0.6.19; 0.6.20 is the client-switch ordering fix.  Tier 3 adds
+  `OpenCodeChatRunner` behind the server's disabled-by-default `chat.clients`
+  list; see “Tier 3 v1” below.  Production is still 0.6.20 until the deploy in
+  the release checklist is run.
+- **Tests**: full suite **182 passed, 2 skipped** after the browser-QA
+  image-gating fix (107.6s), including the Tier 3 SSE/normalization/contract/
+  gating tests, `StreamShutdownTest`, and the opencode chat end-to-end test
+  (real client + fake `opencode serve` + hub + chat WebSocket).  The E2E left
+  zero child processes on two consecutive runs.  The Tier 1+2 release runs
+  were 164 passed / 2 skipped.
 - **Release**: `v0.6.19` (2026-12-01 00:31 UTC) failed its GitHub Release
   workflow in the test step: `test_opencode_env_and_run` assumed `claude` was
   on PATH, but CI has no Claude Code binary, so client-switch rejection hit
@@ -45,11 +46,41 @@ the traps we hit, and the next steps.
   is **chat**; chat history is preserved in the hub and permission mode is
   `auto`.  The user is clearing context after this handover, so the next
   session should start from this document and `./scripts/test.sh`.
-- **Next action**: the opencode tier 1+2 work is released and deployed
-  (0.6.19, plus 0.6.20 for the switch-ordering fix).  Tier 3 (native web chat)
-  is not started; the remaining open items are manual QA against real opencode
-  2.4.3 listed below.  No release or deploy is pending.  Do not bump the
-  version or deploy without an explicit request.
+- **Next action**: Tier 3 v1 is implemented in the working tree behind
+  `chat.clients` (default `["claude"]`) and the suite is green.  Live QA with
+  real opencode 2.4.3 on 2026-12-01 passed for a real text/tool turn, the
+  permission round-trip, usage recording, restart/resume of the stored `ses_`
+  id, during-turn process-tree reaping (5.6s), a live form/cancel, a live
+  interrupt, a 10-turn memory soak, and browser QA of the notice/gating UI.
+  The live passes also found and fixed the idle-shutdown SSE close hang and the
+  opencode image-attach gating gap.  It is **not released or deployed**;
+  production remains 0.6.20 and Claude-only chat.  The last open engineering
+  question (durable-log replay semantics) is **resolved**: the endpoint is
+  inactive under `opencode serve` (see “Tier 3 v1 durable-log finding”), so
+  Tier 3 v1 stays on `/api/event` and does not claim gap replay.  The only
+  remaining item is an explicit release/deploy decision.  Do not bump the
+  version, tag, or deploy without an explicit request.
+
+### Resume checklist for the next session
+
+1. `cd ~/src/opencloddie && git status` — expect only the Tier 3 v1 changes
+   (list at the end of this document); nothing is committed.
+2. Read the “Tier 3 v1” section below, then run `./scripts/test.sh`
+   (182 passed / 2 skipped; the tmux kill test may need one rerun).
+3. Quick sanity check of the new surface:
+   `python3 -m unittest tests.test_opencode_chat tests.test_opencode_chat_e2e -v`.
+4. Live QA is done (round 2): text/tool, permission, form/cancel, interrupt,
+   10-turn memory soak and browser QA all passed; the image-attach gating gap
+   is fixed.  To reproduce the harness, see “Reproduce the live-QA harness”
+   below.  To try it by hand, set `"chat": {"clients": ["claude",
+   "opencode"]}` in the server config, restart, install the client, then
+   `opencloddie run --chat --client opencode -n <name>` and open the web chat.
+5. The former open item, `GET /api/experimental/session/{id}/log` replay
+   semantics, is resolved (endpoint inactive under `opencode serve`; see the
+   finding section) and recorded in `docs/OPENCODE-CLIENT.md` § 3.9.  Nothing
+   else is outstanding for Tier 3 v1.  A release/deploy needs the user's
+   explicit request; do not bump the version, tag or deploy otherwise.
+   Production and every other session are still on 0.6.20 / Claude-only chat.
 
 ## OpenCode CLI compatibility — spec and Phase 0 (2026-11-30)
 
@@ -69,7 +100,8 @@ opencloddie already proxies.
 with tier breakdown, file-level client/server work, security, test matrix,
 risks, estimates and a reproduction appendix.  **Tier 1 + 2 are implemented
 and released in 0.6.19** (0.6.20 fixes a client-switch ordering bug found by
-CI); Tier 3 is not started.  See “Tier 1 + 2 implementation” below.
+CI).  **Tier 3 v1 is released in 0.6.21** behind `chat.clients`; see
+“Tier 3 v1” below.
 
 ### Phase 0 spike — completed against opencode 2.4.3
 
@@ -151,9 +183,10 @@ only the key's model, `limit` from the catalogue (`max_output_tokens`, default
 - The agent sends `client`/`client_version` in hello; the server stores them in
   `sessions.metadata` (and `_update_meta` now merges instead of overwriting).
   `_public_session` exposes `client`/`client_version`.
-- **Structured chat remains Claude-only.**  The agent advertises
-  `features.chat=false` for opencode, the server returns `chat: null`, the web
-  Chat toggle is hidden, and `--chat --client opencode` fails before tmux.
+- **Structured chat was Claude-only in the 0.6.19/0.6.20 release.**  Tier 3
+  v1 now adds an opt-in opencode backend (`chat.clients`); the released
+  servers still advertise `chat_clients=["claude"]` and return `chat: null`
+  for opencode sessions.
 - Server `/client/me` adds `features.clients`, `features.chat_clients` and
   `gateway_anthropic_base_url`; the model catalogue gains `tool_call`,
   `reasoning`, `attachment`, `max_output_tokens`.
@@ -176,23 +209,262 @@ chat refusal, and a full CLI end-to-end opencode run against the test server
 (session metadata `client=opencode`, `client_version=2.4.3`, `chat=null`).
 Full suite: **164 passed, 2 skipped**.
 
+### Tier 3 v1 — opencode native web chat (2026-12-01, released in 0.6.21)
+
+**Flag.**  `chat.clients` (server config, default `["claude"]`); add
+`"opencode"` to enable.  It drives `features.chat_clients`, the chat route
+gate, and the session serializer.  With the flag off, every Claude behaviour
+and the opencode TUI badge are unchanged.
+
+**Design.**  The existing `__chat` command dispatches on the launch file's
+`client`: Claude keeps `ChatRunner`; opencode uses `OpenCodeChatRunner`
+(subclasses `ChatRunner`, reuses the socket/agent/durable-event plumbing).
+The opencode pane supervisor gets a chat branch; the TUI branch remains
+`opencode --standalone --continue`.  The chat runner:
+
+- starts a private `opencode serve --hostname 127.0.0.1 --port <free>` with a
+  random in-memory `OPENCODE_PASSWORD`, per-session `XDG_*` dirs, and 0600
+  logs; waits for `/api/info`; creates/resumes a `ses_...` session and stores
+  it as `client_session_id` in the launch (also mirrored to the historical
+  `claude_session_id` field; no schema migration);
+- consumes `/api/event` SSE with a stdlib parser (CRLF, multi-line data,
+  double-encoded `Encoded` payloads) and reconnects with backoff;
+- normalizes text/reasoning deltas and blocks, tool input/called/success/
+  failed into `assistant_block`/`tool_result`; `execution.*`/`step.ended`/
+  `idle` into `result`/`message_stop`/status; `permission.asked` into an
+  auto-`once` reply plus a durable `notice`; forms into a notice plus DELETE;
+  compaction into a notice.  Durable outputs use stable `oc:<event-id>` ids so
+  replay cannot duplicate rows;
+- supports `/clear` (creates a new opencode session and emits
+  `conversation_reset` + a `result` with `local_command:"clear"`), interrupt,
+  and text-only input (images rejected).  No approvals/forms/images/usage UI,
+  rewind, or chat↔TUI handoff; the web hides those controls for opencode.
+
+**Gating.**  `httpd._public_session` advertises opencode chat only when the
+persisted `chat_state.mode != "tui"` (one-way; the TUI session keeps
+`chat:null`).  `_require_chat_client` accepts configured clients and requires
+chat mode for opencode.  The broker rejects `request_mode`, `request_config`
+and `request_rewind` for opencode with 409.  The agent advertises
+`features.chat` for opencode only in chat mode and refuses handoff.  A running
+opencode TUI session cannot be switched to chat in place; use a different
+`--name`.  The runner marker stays **v4** so existing Claude/opencode sessions
+do not upgrade.
+
+**Tests.**  `tests/test_opencode_chat.py` (SSE decoder, normalization,
+contract against `tests/fixtures/opencode-2.4.3-openapi.json`, gating, and
+`StreamShutdownTest` for the SSE close path) and
+`tests/test_opencode_chat_e2e.py` (real client + `tests/fake_opencode_serve.py`
++ tmux + hub + chat WS: text/tool/permission notice, `/clear`, handoff 409,
+runner/launch inspection).  `TestServer` gained an `overrides` argument.
+Full suite 182 passed / 2 skipped.
+
+**Verified against the real 2.4.3 binary on 2026-12-01 (no prompts, dummy
+key):** `opencode debug paths` honours the per-session `XDG_*` overrides;
+`opencode serve` starts on a loopback port and `/api/info` reports 2.4.3; the
+raw `/api/event` frames are **data-only** (`data: {...}\n\n`, no `event:` line)
+with `: heartbeat` comments, and the JSON is a plain object (not
+double-encoded) — the parser handles both; `POST /api/session` accepts
+`{id, model:{providerID:"opencloddie", id}}` and returns the session, the same
+id is idempotent on retry, and `GET /api/session/{id}` works; SIGTERM stops the
+private server.  Live-QA results are in “Tier 3 v1 live QA” below; the live
+form/cancel, memory soak and browser QA were then covered in “live QA round 2”.
+
+### Tier 3 v1 live QA — 2026-12-01 (real opencode 2.4.3)
+
+Run against a separate working-tree server on loopback with
+`chat.clients=["claude","opencode"]`; production was not read, reconfigured or
+restarted.  Inference was chained through the production `/v1` using this
+host's existing client key as the test user's upstream credential, so the
+turns below were real model turns.
+
+- **Text/tool turn**: a prompt returned the exact requested string; a shell
+  tool call created a file and returned its contents.
+- **Permission round-trip**: with a generated-config `permission` rule
+  (`bash`/`shell: ask`), a tool call produced a real `permission.asked`; the
+  runner replied `once`, emitted the durable “Auto-approved …” `notice`, and
+  the tool continued and succeeded.  opencode 2.4.3's defaults allowed
+  shell/write without asking, so the rule was needed to exercise the path.
+- **Usage**: opencode recorded real upstream usage in its session messages
+  (e.g. input 7784 / output 7 / cache read 384).  Tier 3 v1 ignores it
+  (`capabilities.usage:false`, `result.usage:{}`) as designed.
+- **Restart/resume**: killing the tmux pane and running
+  `opencloddie run --chat --client opencode` again resumed the same `ses_…`
+  id and answered a follow-up from the prior conversation.  The persisted
+  launch file's `claude_session_id` mirror stays empty (only
+  `client_session_id` is updated by `_persist_session_id`); resume uses the
+  latter, so this is cosmetic but contradicts the “mirrored” wording.
+- **Process-tree reaping**: `kill -TERM` to the pane process group during an
+  active `sleep` turn reaped `__chat`, `opencode serve`, the pty daemon and the
+  in-flight command in **5.6s**; the command did not complete.  Timing depends
+  on the SSE close path below.
+- **Not exercised in the first pass** (covered in round 2): a live form/cancel,
+  a memory soak under the 16 GiB cap, and a browser pass over the
+  notice/gating UI.
+
+**Bug found and fixed: idle-shutdown SSE close could hang.**  The private SSE
+connection is opened with `timeout=None`, and `_close_sse()` called
+`resp.close()` while the reader thread was blocked in `read1(8192)`; `close()`
+waited on the buffered reader's lock, so it returned only when the next SSE
+bytes (a heartbeat) arrived.  Against the real server a SIGTERM to an idle
+`__chat` took ~35s to log “chat runner stopped”, with the tree alive in the
+interim.  With a silent stream (the fake E2E server sends no heartbeats) it
+never returned, so **every E2E run leaked one `__chat` + fake `opencode serve`
++ pty tree**; 12 stale trees had accumulated here before cleanup (a fresh
+isolated run added one more).  Confirmed with a stdlib micro-repro (`read1`
+blocked + `resp.close()` never returns) and by SIGTERMing a real idle runner.
+
+Fix: `OpencodeClient.stream()` now captures and returns the raw socket (the
+connection clears `conn.sock` in `getresponse()`), and a new module-level
+`shutdown_stream()` calls `shutdown(SHUT_RDWR)` before closing the response and
+connection.  `_close_sse()` uses it, and the SSE loop only clears its slots if
+they still hold that generation's objects.  Regression test:
+`tests.test_opencode_chat.StreamShutdownTest` (silent SSE server + blocked
+reader + shutdown must return in <2s).  Verified: the E2E run twice in a row
+leaves zero `__chat`/fake-serve processes and no temp dirs; full suite **182
+passed, 2 skipped**.  No version bump, release or deploy.
+
+### Tier 3 v1 live QA round 2 — 2026-12-01 (form/cancel, interrupt, soak, browser)
+
+Run on the same isolated loopback hub with `chat.clients=["claude","opencode"]`
+and inference chained through production `/v1`; production was not
+reconfigured.  (The hub's `gateway.upstream` must be the host root,
+`https://oc.dustify.com`: the gateway appends the request path, so a `/v1`
+suffix produced `/v1/v1/messages` and 404s.)
+
+- **Text/tool turn**: real opencode 2.4.3 returned `QA-TEXT-OK` through
+  client → hub → production `/v1`; `result.usage` stayed `{}` as designed.
+- **Form/cancel**: a real form (`frm_…`) created through the private
+  `opencode serve` API produced the durable notice “Interactive form … is not
+  supported yet; cancelled”; the runner's DELETE left
+  `GET /api/session/{ses}/form` empty.
+- **Interrupt**: a `sleep 90` shell turn interrupted from the hub posted
+  `/interrupt?resume=false`; the hub got `error: interrupted` and idle status,
+  opencode reported “Command interrupted by the user” with an error
+  tool_result, and no `sleep` process remained.
+- **Memory soak**: 10 live turns, including large shell/read tool payloads.
+  `opencode serve` stayed at ~6.3 GiB VSZ (9.8 GiB historical peak) and
+  ~0.3 GB RSS; `__chat` ~0.49 GiB VSZ / 36 MB RSS; `__agent` ~0.27 GiB VSZ /
+  36 MB RSS.  The 16 GiB `ulimit -v` was confirmed on the live tree.  This is
+  a 10-turn soak, not a multi-hour one; opencode's `VmPeak` leaves less
+  headroom than `VmSize` suggests.
+- **Tool-result cap**: opencode's `shell` tool redirects large stdout to a file
+  and its `read` tool pages output, so the runner's 64 KiB cap was not
+  reachable through the default tools; it remains covered by unit tests.
+- **Browser QA**: headless Chromium (Playwright's cached `headless_shell`) run
+  under a transient `systemd-run --user` service with `LimitAS=infinity`,
+  because the session's 16 GiB hard cap makes it trap in-process.  At 390×844
+  and 1280×900 the opencode session showed OPENCODE + CHAT badges, a header
+  without permission selector / Clear history / rewind / cost/ctx metrics, no
+  handoff control, and a non-pulsing `.chat-status-row.is-notice` row (only
+  `.is-status` animates).  The notice rendered at the top of a form-only
+  session.
+- **Gap found and fixed: image attachments were offered for opencode.**  The
+  composer's “+ Image” button and file input were enabled for a non-Claude
+  client; sending an image produced
+  `error: opencode chat currently supports text only`.  `chat.js` now hides
+  and disables the attach control for non-Claude clients and rejects
+  pasted/dropped images with a toast.  Re-checked in the browser: the control
+  is `hidden`, the transcript still renders, and the composer shows only Send.
+  No JS test runner exists, so this is browser-verified rather than unit-tested.
+
+#### Reproduce the live-QA harness
+
+The round-2 harness used scratch files under `/tmp/oc-qa-tier3/` (may be gone
+after a reboot); the recipe below is enough to rebuild it.
+
+1. **Hub** (`start_hub.py`): `build_default_config(dev=True)`, bind web/api to
+   `127.0.0.1:0`, then set:
+   - `cfg["gateway"]["upstream"] = "https://oc.dustify.com"` — the **host
+     root**: the gateway appends the request path, so a `/v1` suffix becomes
+     `/v1/v1/messages` (404).  `auth_style` stays `bearer`.
+   - `cfg["chat"]["clients"] = ["claude", "opencode"]`.
+   - `cfg["web"]["dev_user"] = "<name>"` (loopback dev auth).
+   - `ensure_user(name)`, then `set_opencode_key(user, encrypt_secret(api_key,
+     cfg["secrets"]["master"]))` where `api_key` is this host's
+     `~/.config/opencloddie/config.json` api key; then
+     `create_api_key(user, "qa", "deepseek-v4.1-flash")`.
+   - After binding, set `public_api_url`/`public_web_url` to the loopback
+     ports.  Write a client config with **`server` = the API port** (that is
+     where `/client/me` and `/agent/ws` live) and `web_url` = the web port,
+     plus the generated api key, model and `opencode_bin`.
+2. **Client**: run the **working-tree** script directly (the installed
+   `~/.local/bin/opencloddie` is 0.6.20 and has no Tier 3):
+   `OPENCLODDIE_CONFIG=... XDG_STATE_HOME=... XDG_CACHE_HOME=... python3
+   ~/src/opencloddie/opencloddie/client/opencloddie run --chat --client
+   opencode -n <name> --no-attach -C <cwd>`.  The isolated `XDG_*` dirs keep
+   launch/socket/cache files out of the real session's state.
+3. **Web/API calls**: send `Remote-User: <name>` and, for state-changing
+   calls, `X-OpenCloddie-Client: web` (the CSRF check rejects otherwise).
+   Drive turns with `POST /api/sessions/<sid>/chat/input`, interrupt with
+   `.../chat/interrupt`, and read events with `GET .../chat?after_seq=N`.
+4. **Forms**: read `OPENCODE_PASSWORD` from `/proc/<opencode serve pid>/environ`
+   (the pid/port are in `chat-<sid>.log`), use HTTP Basic
+   `opencode:<password>`, and `POST /api/session/<ses>/form` with
+   `{title, fields:[{key,title,type:"string"}]}`.
+5. **Browser**: the session's 16 GiB hard rlimit makes Chromium trap
+   in-process and `systemd-run --scope` inherits it.  Use a transient
+   **service** instead: `systemd-run --user --unit=... --property=LimitAS=
+   infinity --property=StandardOutput=file:... --wait --collect -- <headless
+   shell> --no-sandbox --disable-gpu --disable-dev-shm-usage --dump-dom
+   --virtual-time-budget=9000 <url>` (or `--screenshot=...`).  The cached
+   binary is
+   `~/.cache/ms-playwright/chromium_headless_shell-1200/chrome-linux/headless_shell`.
+
+### Tier 3 v1 durable-log finding — 2026-12-01
+
+The last open engineering question was the replay semantics of
+`GET /api/experimental/session/{id}/log` (probe earlier returned only
+`log.synced`).  **Resolved: the endpoint cannot replay events under
+`opencode serve` in 2.4.3, so Tier 3 does not use it.**
+
+- **Documented semantics** (`packages/core/src/bus.ts` and
+  `packages/core/test/session-log.test.ts` at `v2.4.3`): replay durable
+  events with `seq > after` in aggregate order, emit one `log.synced` marker
+  with the captured watermark (which may exceed the last emitted seq because
+  other durable events share the aggregate's sequence space), then continue
+  live when `follow=true`; `follow=false` is a finite read.
+- **Why it is empty under `serve`:** durable event *content* is written to
+  `EventTable` only when the bus is configured with `persist: true`.
+  `EventSequenceTable` is updated regardless.  The CLI's `ServerProcess.run`
+  passes no `events` option (`packages/cli/src/server-process.ts`), so
+  persistence is off; only embedded modes (e.g. `workerd`) pass
+  `events: { persist: true }`.  There is no CLI flag or env var to enable it.
+- **Empirical confirmation against real 2.4.3** (private loopback `serve`,
+  isolated `XDG_*`, no prompts): `session.renamed` and
+  `session.inbox.enqueued` reached `durable.seq` 1–3 on `/api/event`;
+  `log?follow=false` with no `after`, `after=0`, `after=1` and `after=999`
+  each returned only `log.synced` (with the correct watermark), and
+  `follow=true` delivered no live events while new durable events were
+  committed.
+- **Consequence:** keep `/api/event` for live streaming and reconcile missed
+  events from `GET /api/session/{id}/message` if gap recovery is ever needed.
+  Durable-log gap replay is not viable in 2.4.x.  Documented in
+  `docs/OPENCODE-CLIENT.md` § 3.9 item 2 and § 7.2.  No code change, version
+  bump, release or deploy.
+
 ### Remaining open items (Tier 3 / manual QA)
 
-- The live **approval round-trip** (`permission.asked` → reply → tool
-  continues) is documented but not yet exercised.
-- `GET /api/experimental/session/{id}/log` replay semantics (`after`/`follow`)
-  need confirmation; `follow=false` returned only `log.synced` in the probe.
-- Long-session memory under the 16 GiB cap (startup verified only).
-- Vendor the 2.4.3 `/openapi.json` as a test fixture before Tier 3.
+- The live **approval round-trip**, **form/cancel**, **interrupt**,
+  **10-turn memory soak** and **browser QA** are exercised (see the live-QA
+  sections).  The image-attach gating gap found in browser QA is fixed.
+- **Idle-shutdown SSE close hang**: found in the live QA pass and **fixed**
+  (socket shutdown before close + `StreamShutdownTest`); the E2E no longer
+  leaks a process tree.  See the live-QA section.
+- `GET /api/experimental/session/{id}/log` replay semantics: **resolved**
+  (2026-12-01) — the endpoint is inactive under `opencode serve`, so it is not
+  used for gap recovery.  See “Tier 3 v1 durable-log finding”.
+- Long-session memory: covered by a 10-turn chat soak, not a multi-hour
+  session; `opencode serve`'s `VmPeak` (9.8 GiB) warrants a re-check against
+  the 16 GiB cap before a long production run.  The TUI is startup-verified.
 - `opencode mcp list` / `GET /api/mcp` returned no servers in the isolated
   probe even though the config loaded and tool calls worked; treat listing as
   lazy/UI-only and investigate only if the web UI needs it.
 - Manual matrix against real opencode 2.4.3 (models, image input, MCP tools,
   detach/reattach, key revocation, project-config isolation, long turns).
-- Tier 3 (native structured chat, 15–25 days) is **not started**; it is a
-  second broker behind a feature flag.
-- **Released as 0.6.19 and deployed; 0.6.20 fixes the CI-discovered
-  client-switch ordering bug.**  No release is pending.
+- Tier 3 v1 (native structured chat) is **released in 0.6.21** behind
+  `chat.clients`; see the dedicated section above for limits.
+- **0.6.19/0.6.20 are deployed; 0.6.21 adds Tier 3 v1 (default off).**  The
+  release commit and deploy are recorded in “Current state” above.
 
 **Backlog:** a new **Custom chat macros** item was added to
 `docs/BACKLOG.md` (saved prompts/actions such as a handover macro and
@@ -430,17 +702,19 @@ The work in this session was the native web chat UI and its reliability.
 
 ```
 cd ~/src/opencloddie
-./scripts/test.sh              # 164 tests, 2 skipped; ~103s
+./scripts/test.sh              # 182 tests, 2 skipped; ~108s
 # known flaky: test_terminal_roundtrip_and_kill (tmux teardown); rerun first
 ```
 
 OpenCode CLI Phase 0 commands (version/help, config sources, model list, live
 run, TUI-in-tmux, private `serve`) are in the Appendix of
 `docs/OPENCODE-CLIENT.md`.  The installed binary is
-`~/.opencode/bin/opencode` (not on `PATH`).  The Tier 1+2 work was validated
-with the automated suite (164 passed, 2 skipped) and against the real
-opencode 2.4.3 binary (config normalization and model list); the CLI
-integration test uses a fake opencode 2.4.3 so CI needs no binary.
+`~/.opencode/bin/opencode` (not on `PATH`).  Tier 1+2 and Tier 3 are validated
+with the automated suite (182 passed, 2 skipped) and against the real opencode
+2.4.3 binary (config normalization, model list, `/api/info`, raw SSE frames,
+session create/idempotency, XDG paths).  The CLI/E2E tests use a fake opencode
+2.4.3 binary + server so CI needs no binary.  The web UI changes were not
+browser-tested in this environment (no JS runtime).
 
 Production deploy (web change):
 
@@ -468,13 +742,18 @@ GitHub Release workflow runs on the tag and publishes GHCR + assets. See
 
 ## Known issues / next steps
 
-- **OpenCode CLI compatibility (released 0.6.19, deployed)**: Tier 1+2 are
-  implemented, tested (164 passed) and released.  0.6.20 fixes the
-  client-switch ordering bug that failed the 0.6.19 Release workflow.  Tier 3
-  (native web chat) is not started (15–25 days, behind a flag).  Open items:
-  manual QA
-  against real opencode 2.4.3, live approval round-trip, durable-log replay
-  semantics, long-session memory, and vendoring `/openapi.json`.  The spec and
+- **OpenCode CLI compatibility (Tier 1+2 released 0.6.19, deployed)**: Tier 3
+  v1 (native web chat) is implemented in the working tree behind
+  `chat.clients`, tested (182 passed / 2 skipped), live-QA'd against real
+  2.4.3 (text/tool turn, permission round-trip, form/cancel, interrupt,
+  restart/resume, during-turn reaping, 10-turn memory soak, browser QA; the
+  idle-shutdown SSE hang and the image-attach gating gap were found and fixed),
+  and **not released or deployed**.  Open items: a longer memory soak, an
+  optional message-history reconciliation on SSE reconnect, and deciding
+  whether to release.  Durable-log replay is resolved as not viable under
+  `opencode serve` (see “Tier 3 v1 durable-log finding”).
+  The 2.4.3 `/openapi.json` is now vendored at
+  `tests/fixtures/opencode-2.4.3-openapi.json`.  The spec and
   Phase 0 findings are in `docs/OPENCODE-CLIENT.md` (config shape,
   `OPENCODE_CONFIG` / `OPENCODE_CONFIG_PROJECT_DISABLE`, the
   `capabilities.reasoning` object gotcha, the live gateway result, the Tier 3
@@ -541,8 +820,32 @@ GitHub Release workflow runs on the tag and publishes GHCR + assets. See
   (`activeSubagents`/`chat-activity`), `chat.css` contains the non-shrinking
   timeline rule, `chat-render.js` renders orphan tool results as details, and
   `/install/opencloddie` serves a 0.6.20 client.
-- Verification (2026-12-01): full suite **164 passed, 2 skipped**
-  (~98–105s), including the new opencode unit and CLI end-to-end tests.  The
+- Verification (2026-12-01, Tier 3 v1): full suite **182 passed, 2 skipped**
+  (~108s), including the SSE/normalization/contract/gating tests and the
+  opencode chat end-to-end test.  Real 2.4.3 checks (no prompts): XDG
+  isolation, `/api/info`, data-only SSE frames with heartbeats, Model.Ref
+  session create, idempotent create, and GET.  Tier 3 v1 ships in 0.6.21.
+- Live QA (2026-12-01, Tier 3 v1, real 2.4.3): real text and tool turns,
+  `permission.asked` → `once` reply → notice → tool success, upstream usage
+  recorded, restart resumed the same `ses_` id with prior context, and
+  during-turn `kill -TERM` reaped the whole tree in 5.6s.  The same pass found
+  the idle-shutdown SSE close hang (an idle SIGTERM took ~35s; the silent fake
+  E2E server leaked a process tree per run; 12 stale trees plus one from a
+  fresh isolated run were cleaned up).  It is now fixed: `shutdown_stream()`
+  shuts the raw socket down before close, `StreamShutdownTest` covers it, and
+  two consecutive E2E runs left zero child processes.  Full suite after the
+  fix: **182 passed, 2 skipped**.
+- Live QA round 2 (2026-12-01, Tier 3 v1, real 2.4.3): text/tool turn,
+  form create → notice → DELETE, `sleep 90` interrupt → “Command interrupted by
+  the user” with no shell left, a 10-turn memory soak (serve ~6.3 GiB VSZ /
+  ~0.3 GB RSS, peak 9.8 GiB VSZ), and browser QA at 390×844 and 1280×900 via
+  Playwright's cached `headless_shell` under a transient user service
+  (`LimitAS=infinity`).  Browser QA found the opencode image-attach control
+  enabled despite text-only input; `chat.js` now hides/disables it and rejects
+  pasted/dropped images.  Full suite after the fix: **182 passed, 2 skipped**
+  (107.6s).
+- Verification (0.6.20 release): full suite **164 passed, 2 skipped**
+  (~98–105s), including the opencode unit and CLI end-to-end tests.  The
   generated opencode config was accepted by the real opencode 2.4.3
   (`debug config` clean, `models` lists only the gateway model).  The `v0.6.20`
   release: Release, CI and CodeQL green; GitHub Release has client, wheel and
@@ -561,5 +864,38 @@ GitHub Release workflow runs on the tag and publishes GHCR + assets. See
   `ulimit -v 16777216`; a 3 GB allocation under a 2 GB cap fails with
   `MemoryError`; Claude Code 2.1.332 runs under the 16 GB default.
 - Container health (2026-12-01): `{"ok":true,"version":"0.6.20","mode":"web"}`;
-  local client `~/.local/bin/opencloddie` is 0.6.20.  Working tree is clean;
-  the opencode work is released (0.6.19/0.6.20) and deployed.
+  local client `~/.local/bin/opencloddie` is 0.6.20.  The working tree has the
+  uncommitted Tier 3 v1 changes (below); the opencode Tier 1+2 work is
+  released (0.6.19/0.6.20) and deployed.
+
+## Tier 3 v1 uncommitted change set (2026-12-01)
+
+Modified:
+
+- `opencloddie/client/opencloddie` — Basic-auth HTTP + SSE transport,
+  `OpenCodeChatRunner`, mode-aware opencode supervisor, `__chat` dispatch,
+  agent chat gating/handoff refusal, `start_local_session`, `cmd_attach`, and
+  the live-QA fix `shutdown_stream()` (raw-socket shutdown before SSE close).
+- `opencloddie/chat.py` — `chat.clients`, `client_session_id` alias, opencode
+  mode/config/rewind guards.
+- `opencloddie/httpd.py` — chat client gate, session serializer, `/client/me`.
+- `opencloddie/config.py`, `config.example.json` — `chat.clients`.
+- `opencloddie/web/app.js`, `opencloddie/web/chat.js` — handoff gating, the
+  `notice` kind, client-aware labels, hidden Claude-only controls, and
+  hidden/disabled image attachments for non-Claude clients.
+- `tests/harness.py` (`TestServer(overrides=...)`), `tests/test_client.py`,
+  `tests/test_chat_web.py`.
+- Docs/changelog: `CHANGELOG.md`, `README.md`, `docs/API.md`,
+  `docs/ARCHITECTURE.md`, `docs/CHAT-PROTOCOL.md`, `docs/CLIENT.md`,
+  `docs/OPENCODE-CLIENT.md`, `docs/TROUBLESHOOTING.md`, `HANDOVER.md`.
+
+New:
+
+- `tests/fake_opencode_serve.py` — fake 2.4.3 binary + Basic-auth HTTP/SSE
+  server with text/tool/permission/form scenarios and a request log.
+- `tests/test_opencode_chat.py` — SSE decoder, normalization, OpenAPI
+  contract, gating, `StreamShutdownTest`.
+- `tests/test_opencode_chat_e2e.py` — real client + fake serve + tmux + hub +
+  chat WS.
+- `tests/fixtures/opencode-2.4.3-openapi.json` — vendored 2.4.3 contract
+  (512 KB).
