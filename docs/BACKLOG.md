@@ -31,38 +31,31 @@ Fixed: `Database.list_sessions` now orders by `created_at, id` instead of
 `online, last_seen_at`, so heartbeat updates no longer reshuffle tabs. A
 regression test covers it.
 
-## Custom chat macros
+## Custom chat macros — v1 implemented (unreleased)
 
-**Requested 2026-11-30.**  Let users define shortcuts for messages and actions
-they repeat in the web chat, for example a **handover** macro that sends
-*"handover and I will clear context"* (or a longer handover prompt) and a
-**clear** macro that runs the existing `/clear` behaviour.
+**Requested 2026-11-30.**  Let users define shortcuts for messages they repeat
+in the web chat, for example a **handover** macro that sends *"handover and I
+will clear context"* (or a longer handover prompt).
 
-The useful distinction is between two macro kinds:
+The shipped v1 is deliberately narrow and safe:
 
-- **Text macros** insert a saved prompt into the composer for review.  They are
-  just snippets and are safe by default.
-- **Action macros** invoke an existing UI command, such as `/clear`, a
-  chat/TUI mode switch, or a "send this prompt, then clear when the turn
-  finishes" sequence.  Destructive or chained actions must be explicit,
-  cancellable, and never fire silently.
+- Macros are **per-user text snippets** stored on the hub (`chat_macros`,
+  schema v5) and managed from a **Macros** control in the chat header.
+- Selecting a macro **fills the composer**; nothing is sent until the reader
+  presses Enter, and replacing an existing draft asks first.
+- The native **`/clear`** command is listed as a built-in (handled by the
+  runner, not stored).
+- No auto-send, action macros, chained sequences, MCP/shell calls, or
+  slash autocomplete in v1.
 
-Possible MVP:
+Possible follow-ups:
 
-- A small macro manager in chat settings (name, kind, body, optional
-  confirmation) backed by `localStorage` first; a server-side per-user store
-  only if cross-device sync is wanted.
-- Slash autocomplete in the composer; built-in examples include `/handover`
-  and the native `/clear`.
-- Macros expand into the composer before sending, unless the user explicitly
-  opts into auto-send.
-- Chained macros (send → wait for turn end → clear) are opt-in and show their
-  full sequence before running.
-
-Open questions: per-user vs per-session vs project scope; whether macros may
-call MCP tools or shell commands (prefer no); how a handover macro should
-interact with the agent that writes the actual handover document; and whether
-built-ins should be seeded or only user-created.
+- Slash autocomplete in the composer, with the existing macro list as the
+  source.
+- Opt-in chained macros (send → wait for turn end → clear), with an explicit
+  sequence preview.
+- Export/import or project-scoped macros if users want them outside their own
+  account.
 
 ## Possible follow-ups
 

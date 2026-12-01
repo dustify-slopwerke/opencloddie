@@ -11,7 +11,7 @@ from typing import Any
 from .crypto import hash_api_key, key_prefix, new_api_key
 from .util import iso, new_short_id, safe_username, utcnow
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -182,6 +182,16 @@ CREATE TABLE IF NOT EXISTS chat_checkpoints (
     created_at TEXT NOT NULL,
     PRIMARY KEY(session_id, checkpoint_uuid)
 );
+CREATE TABLE IF NOT EXISTS chat_macros (
+    id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    body TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(user_id, name)
+);
+CREATE INDEX IF NOT EXISTS idx_chat_macros_user ON chat_macros(user_id);
 """
 
 
@@ -1106,6 +1116,71 @@ class Database:
                 (cutoff,),
             )
         return cur.rowcount
+
+    # -------------------------------------------------------------- macros
+    def list_chat_macros(self, user_id: int) -> list[dict[str, Any]]:
+        with self.lock:
+            rows = self.conn.execute(
+                "SELECT * FROM chat_macros WHERE user_id=? "
+                "ORDER BY name COLLATE NOCASE ASC, id ASC",
+                (user_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def count_chat_macros(self, user_id: int) -> int:
+        with self.lock:
+            row = self.conn.execute(
+                "SELECT COUNT(*) FROM chat_macros WHERE user_id=?", (user_id,)
+            ).fetchone()
+        return int(row[0]) if row else 0
+
+    def get_chat_macro(self, user_id: int, macro_id: str) -> dict[str, Any] | None:
+        with self.lock:
+            return _row(
+                self.conn.execute(
+                    "SELECT * FROM chat_macros WHERE id=? AND user_id=?",
+                    (macro_id, user_id),
+                ).fetchone()
+            )
+
+    def create_chat_macro(self, user_id: int, name: str, body: str) -> dict[str, Any]:
+        macro_id = new_short_id("m")
+        now = iso()
+        with self.lock, self.conn:
+            self.conn.execute(
+                "INSERT INTO chat_macros(id,user_id,name,body,created_at,updated_at) "
+                "VALUES(?,?,?,?,?,?)",
+                (macro_id, user_id, name, body, now, now),
+            )
+            row = self.conn.execute(
+                "SELECT * FROM chat_macros WHERE id=?", (macro_id,)
+            ).fetchone()
+        return dict(row)
+
+    def update_chat_macro(
+        self, user_id: int, macro_id: str, *, name: str, body: str
+    ) -> dict[str, Any] | None:
+        with self.lock, self.conn:
+            cur = self.conn.execute(
+                "UPDATE chat_macros SET name=?, body=?, updated_at=? "
+                "WHERE id=? AND user_id=?",
+                (name, body, iso(), macro_id, user_id),
+            )
+            if cur.rowcount == 0:
+                return None
+            row = self.conn.execute(
+                "SELECT * FROM chat_macros WHERE id=? AND user_id=?",
+                (macro_id, user_id),
+            ).fetchone()
+        return _row(row)
+
+    def delete_chat_macro(self, user_id: int, macro_id: str) -> bool:
+        with self.lock, self.conn:
+            cur = self.conn.execute(
+                "DELETE FROM chat_macros WHERE id=? AND user_id=?",
+                (macro_id, user_id),
+            )
+        return cur.rowcount > 0
 
     # ------------------------------------------------------------- metrics
     def add_usage_rows(self, bucket: int, rows: list[Any]) -> None:

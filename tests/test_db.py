@@ -238,7 +238,7 @@ class DatabaseTest(unittest.TestCase):
             version = db.conn.execute(
                 "SELECT value FROM meta WHERE key='schema_version'"
             ).fetchone()[0]
-            self.assertEqual(version, "4")
+            self.assertEqual(version, "5")
         finally:
             db.close()
 

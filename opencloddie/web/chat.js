@@ -73,6 +73,7 @@
     seqEls: new Map(),
     lastAssistantText: '',
     rewind: { busy: false, pending: false, timer: null, refreshTimer: null },
+    macros: null,
   };
 
   const BUSY_STATUSES = new Set([
@@ -268,6 +269,221 @@
           state.deps.toast(error && error.message ? error.message : 'Could not delete history', 'error');
         }
       });
+    });
+  }
+
+  /* ---------------------------------------------------------------- macros */
+  // Macros are per-user text snippets stored on the hub.  Inserting one only
+  // fills the composer; nothing is sent until the reader presses Enter.  The
+  // native /clear command is listed as a built-in because the runner handles
+  // it as a command, not as a stored macro.
+  const BUILTIN_MACRO = {
+    name: 'clear',
+    body: '/clear',
+    description: 'Native /clear — starts a new conversation. Review, then send.',
+  };
+
+  function macroPreview(body) {
+    const flat = String(body || '').replace(/\s+/g, ' ').trim();
+    return flat.length > 90 ? `${flat.slice(0, 90)}…` : flat;
+  }
+
+  function loadMacros(force) {
+    const deps = state.deps;
+    if (!deps || typeof deps.api !== 'function') return Promise.resolve(null);
+    if (!force && state.macros !== null) return Promise.resolve(state.macros);
+    return deps.api('/api/macros')
+      .then((data) => {
+        state.macros = Array.isArray(data && data.macros) ? data.macros : [];
+        return state.macros;
+      })
+      .catch((error) => {
+        if (deps.toast) {
+          deps.toast(error && error.message ? error.message : 'Could not load macros', 'error');
+        }
+        return null;
+      });
+  }
+
+  function openMacros() {
+    loadMacros(true).then((macros) => {
+      if (macros !== null) showMacrosModal(macros);
+    });
+  }
+
+  function insertMacro(body) {
+    const input = node('chat-input');
+    if (!input) return;
+    const apply = () => {
+      input.value = body;
+      if (state.deps.closeModal) state.deps.closeModal();
+      input.focus();
+      autoResize();
+      syncComposer();
+    };
+    if (input.value.trim() && input.value !== body) {
+      state.deps.confirmDialog(
+        'Replace the current draft?',
+        'The macro will replace what you have already typed in the composer.',
+        { confirmLabel: 'Replace' },
+      ).then((ok) => { if (ok) apply(); });
+      return;
+    }
+    apply();
+  }
+
+  function showMacrosModal(macros) {
+    const deps = state.deps;
+    const list = deps.h('div', { class: 'chat-macro-list' });
+    const addRow = (macro, builtin) => {
+      const name = builtin ? BUILTIN_MACRO.name : macro.name;
+      const body = builtin ? BUILTIN_MACRO.body : macro.body;
+      const description = builtin ? BUILTIN_MACRO.description : '';
+      const actions = deps.h('div', { class: 'chat-macro-actions' },
+        deps.h('button', {
+          class: 'btn btn-ghost btn-sm',
+          type: 'button',
+          text: 'Insert',
+          title: 'Fill the composer with this text',
+          onclick: () => insertMacro(body),
+        }));
+      if (!builtin) {
+        actions.append(
+          deps.h('button', {
+            class: 'btn btn-ghost btn-sm', type: 'button', text: 'Edit',
+            onclick: () => showMacroEditor(macro, macros),
+          }),
+          deps.h('button', {
+            class: 'btn btn-ghost btn-sm btn-danger-text', type: 'button', text: 'Delete',
+            onclick: () => deleteMacro(macro, macros),
+          }),
+        );
+      }
+      list.append(deps.h('div', { class: 'chat-macro-row' },
+        deps.h('div', { class: 'chat-macro-main' },
+          deps.h('span', { class: 'chat-macro-name', text: `/${name}` }),
+          deps.h('span', {
+            class: 'chat-macro-preview',
+            text: description || macroPreview(body),
+            title: description || body,
+          })),
+        actions));
+    };
+    addRow(BUILTIN_MACRO, true);
+    for (const macro of macros) addRow(macro, false);
+    if (!macros.length) {
+      list.append(deps.h('p', {
+        class: 'chat-macro-note',
+        text: 'No saved macros yet. Use “New macro” to add one.',
+      }));
+    }
+    deps.openModal({
+      title: 'Chat macros',
+      body: deps.h('div', { class: 'chat-macro-wrap' },
+        deps.h('p', {
+          class: 'chat-macro-note',
+          text: 'Macros fill the composer for review; nothing is sent until you press Enter.',
+        }),
+        list),
+      dismissible: true,
+      actions: [
+        {
+          label: 'New macro',
+          class: 'btn-primary',
+          onClick: () => { showMacroEditor(null, macros); return false; },
+        },
+        { label: 'Close', class: 'btn-ghost' },
+      ],
+    });
+  }
+
+  function showMacroEditor(macro, macros) {
+    const deps = state.deps;
+    const nameInput = deps.h('input', {
+      class: 'input',
+      type: 'text',
+      value: macro ? macro.name : '',
+      placeholder: 'handover',
+      maxlength: '64',
+      autocomplete: 'off',
+      spellcheck: 'false',
+    });
+    const bodyInput = deps.h('textarea', {
+      class: 'input chat-macro-input',
+      rows: '6',
+      maxlength: '20000',
+      placeholder: 'Write the prompt to insert into the composer…',
+      spellcheck: 'false',
+    });
+    bodyInput.value = macro ? macro.body : '';
+    const error = deps.h('p', { class: 'chat-macro-error', hidden: true });
+    const fail = (message) => {
+      error.textContent = message;
+      error.hidden = false;
+    };
+    const save = () => {
+      const name = nameInput.value.trim();
+      const body = bodyInput.value;
+      error.hidden = true;
+      if (!name) { fail('A name is required.'); return false; }
+      if (!body.trim()) { fail('Prompt text is required.'); return false; }
+      const request = macro
+        ? deps.api(`/api/macros/${encodeURIComponent(macro.id)}`, {
+          method: 'PATCH',
+          body: { name, body },
+        })
+        : deps.api('/api/macros', { method: 'POST', body: { name, body } });
+      request.then(() => {
+        state.macros = null;
+        loadMacros(true).then((fresh) => {
+          if (fresh !== null) showMacrosModal(fresh);
+        });
+      }).catch((err) => {
+        fail(err && err.message ? err.message : 'Could not save the macro');
+      });
+      return false;
+    };
+    deps.openModal({
+      title: macro ? 'Edit macro' : 'New macro',
+      body: deps.h('div', { class: 'chat-macro-form' },
+        deps.h('label', { class: 'chat-macro-label' },
+          deps.h('span', { text: 'Name' }), nameInput),
+        deps.h('label', { class: 'chat-macro-label' },
+          deps.h('span', { text: 'Prompt' }), bodyInput),
+        error),
+      dismissible: true,
+      actions: [
+        { label: 'Save', class: 'btn-primary', onClick: save },
+        {
+          label: 'Cancel',
+          class: 'btn-ghost',
+          onClick: () => { showMacrosModal(macros); return false; },
+        },
+      ],
+    });
+    nameInput.focus();
+  }
+
+  function deleteMacro(macro, macros) {
+    const deps = state.deps;
+    deps.confirmDialog(
+      'Delete macro?',
+      `Remove “/${macro.name}”?`,
+      { confirmLabel: 'Delete', danger: true },
+    ).then((ok) => {
+      if (!ok) { showMacrosModal(macros); return; }
+      deps.api(`/api/macros/${encodeURIComponent(macro.id)}`, { method: 'DELETE' })
+        .then(() => {
+          state.macros = null;
+          loadMacros(true).then((fresh) => {
+            if (fresh !== null) showMacrosModal(fresh);
+          });
+        })
+        .catch((err) => {
+          if (deps.toast) {
+            deps.toast(err && err.message ? err.message : 'Could not delete the macro', 'error');
+          }
+        });
     });
   }
 
@@ -1893,6 +2109,15 @@
     }
     if (Number(chat.context_tokens)) {
       right.append(deps.h('span', { class: 'chat-metric', text: `${window.ChatRender.fmtTokens(chat.context_tokens)} ctx` }));
+    }
+    if (mode === 'chat' && state.sessionId) {
+      right.append(deps.h('button', {
+        class: 'chat-macros',
+        type: 'button',
+        title: 'Saved messages you can insert into the composer',
+        text: 'Macros',
+        onclick: openMacros,
+      }));
     }
     if (mode === 'chat' && state.sessionId && client === 'claude') {
       right.append(deps.h('button', {

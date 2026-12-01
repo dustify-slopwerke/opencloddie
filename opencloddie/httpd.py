@@ -53,6 +53,9 @@ access_log = logging.getLogger("opencloddie.access")
 
 VERSION = __version__
 MAX_BODY = 32 * 1024 * 1024
+MAX_MACRO_NAME = 64
+MAX_MACRO_BODY = 20_000
+MAX_MACROS_PER_USER = 100
 STATIC_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
@@ -653,6 +656,68 @@ class Handler(BaseHTTPRequestHandler):
             app.db.set_default_model(identity.user_id, model)
             return self._send_json(200, {"ok": True, "default_model": model})
 
+        if path == "/api/macros":
+            if method in ("GET", "HEAD"):
+                macros = [
+                    self._public_macro(row)
+                    for row in app.db.list_chat_macros(identity.user_id)
+                ]
+                return self._send_json(200, {"ok": True, "macros": macros})
+            if method == "POST":
+                body = self._json_body(limit=MAX_MACRO_BODY * 4 + 4096)
+                name, text = self._macro_fields(body)
+                taken = {
+                    row["name"].casefold()
+                    for row in app.db.list_chat_macros(identity.user_id)
+                }
+                if name.casefold() in taken:
+                    raise AuthError(
+                        409, "a macro with that name already exists", "name_taken"
+                    )
+                if app.db.count_chat_macros(identity.user_id) >= MAX_MACROS_PER_USER:
+                    raise AuthError(
+                        400,
+                        f"at most {MAX_MACROS_PER_USER} macros are allowed",
+                        "invalid_request_error",
+                    )
+                row = app.db.create_chat_macro(identity.user_id, name, text)
+                return self._send_json(
+                    201, {"ok": True, "macro": self._public_macro(row)}
+                )
+            raise AuthError(405, "method not allowed")
+
+        match = re.fullmatch(r"/api/macros/([A-Za-z0-9_-]+)", path)
+        if match:
+            macro_id = match.group(1)
+            row = app.db.get_chat_macro(identity.user_id, macro_id)
+            if row is None:
+                raise AuthError(404, "macro not found", "not_found")
+            if method in ("PATCH", "PUT"):
+                body = self._json_body(limit=MAX_MACRO_BODY * 4 + 4096)
+                name, text = self._macro_fields(body)
+                taken = {
+                    other["name"].casefold()
+                    for other in app.db.list_chat_macros(identity.user_id)
+                    if other["id"] != macro_id
+                }
+                if name.casefold() in taken:
+                    raise AuthError(
+                        409, "a macro with that name already exists", "name_taken"
+                    )
+                row = app.db.update_chat_macro(
+                    identity.user_id, macro_id, name=name, body=text
+                )
+                if row is None:
+                    raise AuthError(404, "macro not found", "not_found")
+                return self._send_json(
+                    200, {"ok": True, "macro": self._public_macro(row)}
+                )
+            if method == "DELETE":
+                if not app.db.delete_chat_macro(identity.user_id, macro_id):
+                    raise AuthError(404, "macro not found", "not_found")
+                return self._send_json(200, {"ok": True})
+            raise AuthError(405, "method not allowed")
+
         if path == "/api/keys":
             if method in ("GET", "HEAD"):
                 keys = [self._public_key(k) for k in app.db.list_api_keys(identity.user_id)]
@@ -1122,6 +1187,43 @@ class Handler(BaseHTTPRequestHandler):
             "revoked": bool(row.get("revoked_at")),
             "revoked_at": row.get("revoked_at"),
         }
+
+    def _public_macro(self, row: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "id": row["id"],
+            "name": row["name"],
+            "body": row["body"],
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
+
+    def _macro_fields(self, body: dict[str, Any]) -> tuple[str, str]:
+        name = str(body.get("name") or "").strip()
+        if name.startswith("/"):
+            name = name[1:].strip()
+        name = re.sub(r"\s+", " ", name)
+        if not name:
+            raise AuthError(400, "macro name is required", "invalid_request_error")
+        if len(name) > MAX_MACRO_NAME:
+            raise AuthError(
+                400,
+                f"macro name must be at most {MAX_MACRO_NAME} characters",
+                "invalid_request_error",
+            )
+        if any(ord(char) < 32 for char in name):
+            raise AuthError(
+                400, "macro name must be a single line", "invalid_request_error"
+            )
+        text = str(body.get("body") or "")
+        if not text.strip():
+            raise AuthError(400, "macro body is required", "invalid_request_error")
+        if len(text) > MAX_MACRO_BODY:
+            raise AuthError(
+                400,
+                f"macro body must be at most {MAX_MACRO_BODY} characters",
+                "invalid_request_error",
+            )
+        return name, text
 
     def _require_chat_client(self, session: dict[str, Any]) -> None:
         """Allow configured chat clients; opencode must be in chat mode."""

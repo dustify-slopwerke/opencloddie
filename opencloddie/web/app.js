@@ -561,6 +561,15 @@ function formatUptime(seconds) {
 /* ------------------------------------------------------------- usage bars */
 const USAGE_LABELS = { rolling: 'Rolling', weekly: 'Weekly', monthly: 'Monthly' };
 
+function fmtUsagePct(pct) {
+  if (pct === null || pct === undefined) return '—';
+  const value = Number(pct);
+  if (!Number.isFinite(value)) return '—';
+  // A quota that has barely moved should not read as 0% used.
+  if (value > 0 && value < 0.5) return '<1%';
+  return `${Math.round(value)}%`;
+}
+
 function usageReset(value) {
   if (!value) return '';
   const date = new Date(value);
@@ -585,8 +594,8 @@ function renderUsage() {
     bar.classList.toggle('is-danger', pct !== null && pct >= 95);
     bar.firstElementChild.style.width = pct === null ? '0%' : `${pct}%`;
     const pctEl = bar.parentElement.querySelector('.usage-pct');
-    if (pctEl) pctEl.textContent = pct === null ? '—' : `${pct.toFixed(1)}%`;
-    const used = pct === null ? 'usage unavailable' : `${pct.toFixed(1)}% used`;
+    if (pctEl) pctEl.textContent = fmtUsagePct(pct);
+    const used = pct === null ? 'usage unavailable' : `${fmtUsagePct(pct)} used`;
     const reset = usageReset(item.resets_at);
     const text = `${label} quota: ${used}${reset ? ` · resets ${reset}` : ''}`;
     bar.setAttribute('aria-label', text);

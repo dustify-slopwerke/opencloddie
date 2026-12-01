@@ -1,4 +1,4 @@
-"""Database-level tests for the structured chat tables (schema v4)."""
+"""Database-level tests for the structured chat tables (schema v5)."""
 
 import json
 import os
@@ -19,6 +19,7 @@ CHAT_TABLES = (
     "chat_inputs",
     "chat_reads",
     "chat_checkpoints",
+    "chat_macros",
 )
 
 
@@ -80,7 +81,7 @@ class ChatDatabaseTest(unittest.TestCase):
             )
 
     # ---------------------------------------------------------------- schema
-    def test_schema_v4_creates_chat_tables(self):
+    def test_schema_creates_chat_tables(self):
         tables = {
             row[0]
             for row in self.db.conn.execute(
@@ -93,8 +94,8 @@ class ChatDatabaseTest(unittest.TestCase):
         version = self.db.conn.execute(
             "SELECT value FROM meta WHERE key='schema_version'"
         ).fetchone()[0]
-        self.assertEqual(int(version), 4)
-        self.assertEqual(SCHEMA_VERSION, 4)
+        self.assertEqual(int(version), 5)
+        self.assertEqual(SCHEMA_VERSION, 5)
 
     # ----------------------------------------------------------------- state
     def test_state_upsert_defaults_and_merge(self):
@@ -386,6 +387,46 @@ class ChatDatabaseTest(unittest.TestCase):
         self.assertEqual(
             {row["id"] for row in self.db.chat_permissions_pending(self.sid)},
             {"p_old_pending", "p_new_pending"},
+        )
+
+
+    def test_chat_macros_are_user_scoped_and_editable(self):
+        self.assertEqual(self.db.list_chat_macros(self.uid), [])
+        self.assertEqual(self.db.count_chat_macros(self.uid), 0)
+
+        handover = self.db.create_chat_macro(
+            self.uid, "handover", "Write HANDOVER.md and I will clear context."
+        )
+        review = self.db.create_chat_macro(self.uid, "review", "Review the diff.")
+        self.assertTrue(handover["id"].startswith("m_"))
+        self.assertEqual(
+            [row["name"] for row in self.db.list_chat_macros(self.uid)],
+            ["handover", "review"],
+        )
+        self.assertEqual(self.db.count_chat_macros(self.uid), 2)
+
+        # Another user sees nothing and cannot read or touch them.
+        self.assertEqual(self.db.list_chat_macros(self.bob["id"]), [])
+        self.assertIsNone(self.db.get_chat_macro(self.bob["id"], handover["id"]))
+        self.assertIsNone(
+            self.db.update_chat_macro(
+                self.bob["id"], handover["id"], name="stolen", body="x"
+            )
+        )
+        self.assertFalse(self.db.delete_chat_macro(self.bob["id"], handover["id"]))
+
+        updated = self.db.update_chat_macro(
+            self.uid, handover["id"], name="handover", body="Updated prompt."
+        )
+        self.assertEqual(updated["body"], "Updated prompt.")
+        self.assertEqual(
+            self.db.get_chat_macro(self.uid, review["id"])["body"], "Review the diff."
+        )
+
+        self.assertTrue(self.db.delete_chat_macro(self.uid, review["id"]))
+        self.assertFalse(self.db.delete_chat_macro(self.uid, review["id"]))
+        self.assertEqual(
+            [row["name"] for row in self.db.list_chat_macros(self.uid)], ["handover"]
         )
 
 

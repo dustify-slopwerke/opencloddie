@@ -106,6 +106,11 @@
   font-family: var(--sans); cursor: pointer; padding: 1px 3px; border-radius: 4px;
 }
 .chat-clear:hover { color: var(--danger); background: var(--panel-3); }
+.chat-macros {
+  border: 0; background: transparent; color: var(--dim); font-size: 10.5px;
+  font-family: var(--sans); cursor: pointer; padding: 1px 3px; border-radius: 4px;
+}
+.chat-macros:hover { color: var(--accent); background: var(--panel-3); }
 .chat-perm-select {
   font-family: var(--mono); font-size: 10.5px; color: var(--muted);
   background: var(--panel-3); border: 1px solid var(--border);
@@ -660,6 +665,26 @@
   .chat-jump-head { font-size: 10px; padding: 1px 5px; }
 }
 .chat-perm-decision-msg { color: var(--muted); }
+
+/* Chat macros */
+.chat-macro-wrap { display: flex; flex-direction: column; gap: 10px; min-width: min(520px, 76vw); }
+.chat-macro-note { color: var(--muted); font-size: 11.5px; margin: 0; }
+.chat-macro-list { display: flex; flex-direction: column; gap: 8px; }
+.chat-macro-row {
+  display: flex; align-items: flex-start; gap: 10px;
+  border: 1px solid var(--border-soft); border-radius: 9px; padding: 8px 10px;
+}
+.chat-macro-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.chat-macro-name { font: 11.5px var(--mono); color: var(--text); }
+.chat-macro-preview {
+  color: var(--muted); font-size: 11.5px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.chat-macro-actions { display: flex; align-items: center; gap: 2px; flex: none; }
+.chat-macro-form { display: flex; flex-direction: column; gap: 10px; min-width: min(520px, 76vw); }
+.chat-macro-label { display: flex; flex-direction: column; gap: 5px; font-size: 11.5px; color: var(--muted); }
+.chat-macro-input { min-height: 120px; resize: vertical; }
+.chat-macro-error { color: var(--danger); font-size: 11.5px; margin: 0; }
 
 /* AskUserQuestion forms */
 .chat-questions { display: flex; flex-direction: column; gap: 12px; width: 100%; }

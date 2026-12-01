@@ -90,6 +90,9 @@ chat_reads(user_id FK, session_id FK, last_seq, updated_at,
 
 chat_checkpoints(session_id FK, checkpoint_uuid, event_seq, created_at,
                  PRIMARY KEY(session_id, checkpoint_uuid))
+
+chat_macros(id PK, user_id FK, name, body, created_at, updated_at,
+            UNIQUE(user_id, name))
 ```
 
 - Users are created on first web request from `Remote-User`; there is no

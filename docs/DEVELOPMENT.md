@@ -166,7 +166,7 @@ Open `http://127.0.0.1:18787`, click the tab, type.  Stop with
 
 There is no migration framework.  `Database._init_schema` runs
 `CREATE TABLE IF NOT EXISTS` and raises the stored `schema_version` to
-`SCHEMA_VERSION` (currently **2**) when it is lower.  Adding a whole table is
+`SCHEMA_VERSION` (currently **5**) when it is lower.  Adding a whole table is
 automatic; adding a column still needs:
 
 1. bump `SCHEMA_VERSION`,

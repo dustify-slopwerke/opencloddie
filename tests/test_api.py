@@ -608,6 +608,86 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(status, 403)
         self.server.app.messages_enabled = True
 
+    # --------------------------------------------------------------- macros
+    def test_chat_macros_crud_and_scope(self):
+        status, _, data = self.web_json("GET", "/api/macros")
+        self.assertEqual(status, 200)
+        self.assertEqual(data["macros"], [])
+
+        status, _, data = self.web_json(
+            "POST",
+            "/api/macros",
+            body={"name": "handover", "body": "Write a handover and I will clear context."},
+        )
+        self.assertEqual(status, 201)
+        macro = data["macro"]
+        self.assertEqual(macro["name"], "handover")
+        self.assertEqual(macro["body"], "Write a handover and I will clear context.")
+        self.assertTrue(macro["id"].startswith("m_"))
+
+        # A leading slash is accepted and stripped from the stored name.
+        status, _, data = self.web_json(
+            "POST", "/api/macros", body={"name": "/review", "body": "Review the diff."}
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(data["macro"]["name"], "review")
+
+        # Duplicate names are rejected case-insensitively.
+        status, _, _ = self.web_json(
+            "POST", "/api/macros", body={"name": "Handover", "body": "x"}
+        )
+        self.assertEqual(status, 409)
+
+        status, _, data = self.web_json("GET", "/api/macros")
+        self.assertEqual([item["name"] for item in data["macros"]], ["handover", "review"])
+
+        status, _, data = self.web_json(
+            "PATCH",
+            f"/api/macros/{macro['id']}",
+            body={"name": "handover", "body": "Updated handover prompt."},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(data["macro"]["body"], "Updated handover prompt.")
+
+        # Macros are per-user: bob sees none and cannot delete alice's.
+        bob = {"Remote-User": "bob", "Remote-Email": "bob@example.com", "Remote-Name": "Bob"}
+        status, _, data = self.web_json("GET", "/api/macros", extra=bob)
+        self.assertEqual(status, 200)
+        self.assertEqual(data["macros"], [])
+        status, _, _ = self.web_json("DELETE", f"/api/macros/{macro['id']}", extra=bob)
+        self.assertEqual(status, 404)
+
+        status, _, _ = self.web_json("DELETE", f"/api/macros/{macro['id']}")
+        self.assertEqual(status, 200)
+        status, _, data = self.web_json("GET", "/api/macros")
+        self.assertEqual([item["name"] for item in data["macros"]], ["review"])
+
+        status, _, _ = self.web_json("DELETE", "/api/macros/m_missing")
+        self.assertEqual(status, 404)
+
+    def test_chat_macro_validation_and_csrf(self):
+        # State-changing calls need the UI header.
+        status, _, _ = self.server.request(
+            self.server.web_port,
+            "POST",
+            "/api/macros",
+            body={"name": "x", "body": "y"},
+            headers=dict(WEB_HEADERS),
+        )
+        self.assertEqual(status, 403)
+
+        for body in (
+            {"name": "", "body": "x"},
+            {"name": "   ", "body": "x"},
+            {"name": "x", "body": ""},
+            {"name": "x" * 65, "body": "y"},
+            {"name": "bad\x00name", "body": "y"},
+            {"name": "ok", "body": "y" * 20001},
+        ):
+            status, _, data = self.web_json("POST", "/api/macros", body=body)
+            self.assertEqual(status, 400, body)
+            self.assertEqual(data["error"]["type"], "invalid_request_error")
+
 
 if __name__ == "__main__":
     unittest.main()

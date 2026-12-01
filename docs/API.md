@@ -454,6 +454,26 @@ A 401/403 means invalid; 429/5xx is reported as reachable-but-busy.
 
 Sets the default for **new** keys.  Existing keys keep their model.
 
+### Chat macros
+
+Per-user saved prompts for the web chat composer.  Macros are scoped to the
+signed-in user; the browser receives only that user's rows.  Names are trimmed,
+a leading `/` is removed, whitespace is collapsed, and names are unique
+case-insensitively per user.  Limits: 64 characters per name, 20,000 per body,
+100 macros per user.
+
+| Method + path | Body | Meaning |
+| --- | --- | --- |
+| `GET /api/macros` | — | `{ok, macros:[{id,name,body,created_at,updated_at}]}` |
+| `POST /api/macros` | `{name, body}` | create; 201 with `{ok, macro}`; 409 `name_taken` on a duplicate |
+| `PATCH /api/macros/<id>` | `{name, body}` | replace both fields; 404 if not owned |
+| `DELETE /api/macros/<id>` | — | delete; 404 if not owned |
+
+Inserting a macro is a client-side action: it fills the composer and sends
+nothing.  The native `/clear` command is offered by the UI as a built-in and is
+not stored in this table.  State-changing calls use the usual
+`X-OpenCloddie-Client: web` CSRF header.
+
 ### `GET /api/keys`
 
 ```json
@@ -523,7 +543,7 @@ Owner-only, like the terminal/mailbox routes; mutations require
 
 `GET /api/sessions` and `GET /api/sessions/<id>` include a `chat` summary:
 `{mode, status, pending, unread, last_seq}`.  `/client/me` advertises
-`features.chat`.  Chat state is stored in the new `chat_*` tables (schema v4);
+`features.chat`.  Chat state is stored in the new `chat_*` tables (schema v5);
 interrupts restart the headless process with `--resume` because SIGINT ends it.
 
 ### `GET /healthz`

@@ -26,7 +26,7 @@ To bump:
 
 ## Pre-release checklist
 
-- [ ] `./scripts/test.sh` passes (182 tests).
+- [ ] `./scripts/test.sh` passes (185 tests).
 - [ ] `python3 -m build` produces a wheel and sdist.
 - [ ] `python3 -m pip install --force-reinstall dist/*.whl && opencloddie-server --version`
 - [ ] `docker build -f deploy/Dockerfile -t opencloddie:test .`

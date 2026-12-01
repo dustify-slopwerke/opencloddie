@@ -6,6 +6,22 @@ All notable changes to opencloddie are documented here.  The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Custom chat macros.**  The web chat header has a **Macros** control with a
+  per-user list of saved prompts stored on the hub (`chat_macros`, schema v5).
+  Selecting a macro fills the composer for review and sends nothing until you
+  press Enter; it asks before replacing an existing draft.  The native
+  `/clear` command is listed as a built-in.  New endpoints: `GET/POST
+  /api/macros` and `PATCH/DELETE /api/macros/<id>` (names unique per user,
+  case-insensitive; 64 chars per name, 20,000 per body, 100 per user).
+
+### Changed
+
+- OpenCode quota percentages are shown as whole numbers (`28%`), with `<1%`
+  for a nonzero value below 0.5%, instead of one decimal place.  The tooltip
+  and accessible label use the same format.
+
 ## [0.6.21] - 2026-12-01
 
 ### Added
