@@ -6,6 +6,16 @@ All notable changes to opencloddie are documented here.  The format follows
 
 ## [Unreleased]
 
+## [0.6.20] - 2026-12-01
+
+### Fixed
+
+- `opencloddie run --client ...` now reports that a session is already running
+  with another client before resolving the target client's binary.  A running
+  session is no longer reported as a missing binary just because the other
+  client is not installed (for example in CI), and the error is actionable on
+  machines that have only one of the two clients.
+
 ## [0.6.19] - 2026-12-01
 
 ### Added

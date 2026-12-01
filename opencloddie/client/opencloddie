@@ -57,7 +57,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
-VERSION = "0.6.19"
+VERSION = "0.6.20"
 APP = "opencloddie"
 USER_AGENT = f"{APP}-cli/{VERSION}"
 DEFAULT_TIMEOUT = 30
@@ -407,11 +407,18 @@ def find_local_session(sessions: dict, target: str) -> tuple[str, dict] | tuple[
     return None, None
 
 
+def find_mapping(sessions: dict, name: str, cwd: str) -> tuple[str, dict] | tuple[None, None]:
+    for sid, item in sessions.items():
+        if item.get("name") == name and item.get("cwd") == cwd:
+            return sid, item
+    return None, None
+
+
 def find_or_create_mapping(sessions: dict, name: str, cwd: str, *, force_new: bool) -> tuple[str, dict]:
     if not force_new:
-        for sid, item in sessions.items():
-            if item.get("name") == name and item.get("cwd") == cwd:
-                return sid, item
+        session_id, item = find_mapping(sessions, name, cwd)
+        if item is not None:
+            return session_id, item
     session_id = "s_" + secrets.token_hex(8)
     tmux_name = f"ocd-{slug(name)}-{secrets.token_hex(4)}"
     item = {
@@ -1390,22 +1397,30 @@ def start_local_session(
                 "  Use `opencloddie run` (terminal mode) or upgrade the server, then retry."
             )
         require_chat_claude(find_claude_bin(cfg))
+    # Refuse switching a running session's client before resolving the target
+    # client's binary.  The conflict is the actionable error, and the binary
+    # may legitimately be absent (for example in CI, or on a machine that only
+    # has one of the two clients installed).
+    sessions = load_sessions()
+    if not force_new:
+        _, existing = find_mapping(sessions, name, cwd)
+        if existing is not None and existing.get("client"):
+            previous_client = normalize_client(existing["client"])
+            if previous_client != client and tmux_has(existing["tmux"]):
+                raise SystemExit(
+                    f"opencloddie: session {existing['name']!r} is already running with "
+                    f"{previous_client}.\n"
+                    f"  Stop it with `opencloddie stop {shlex.quote(existing['name'])}` and "
+                    f"recreate it with --client {client}, or use a different --name."
+                )
     client_bin = resolve_client_bin(cfg, client)
     if client == "opencode":
         require_opencode_version(client_bin)
-    sessions = load_sessions()
     session_id, item = find_or_create_mapping(sessions, name, cwd, force_new=force_new)
     previous_mode = item.get("mode") or read_mode(session_id, "tui")
     previous_client = normalize_client(item.get("client"))
     running = tmux_has(item["tmux"])
     if item.get("client") and previous_client != client:
-        if running:
-            raise SystemExit(
-                f"opencloddie: session {item['name']!r} is already running with "
-                f"{previous_client}.\n"
-                f"  Stop it with `opencloddie stop {shlex.quote(item['name'])}` and "
-                f"recreate it with --client {client}, or use a different --name."
-            )
         # A stopped session may be recreated with another client.  Drop the
         # old client's conversation marker so the new one starts clean.
         item.pop("claude_session_id", None)

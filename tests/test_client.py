@@ -550,10 +550,22 @@ class ClientCliTest(unittest.TestCase):
         session = next(s for s in sessions_data["sessions"] if s["name"] == self.name)
         self.assertEqual(session["client"], "opencode")
 
-        switched = self.client(
-            "run", "--name", self.name, "--client", "claude", "--no-attach",
-            check=False,
+        # The conflict must be reported before the target client's binary is
+        # resolved: CI has no `claude` on PATH, and a user switching away from
+        # opencode may not have it installed either.
+        saved_path = self.env["PATH"]
+        self.env["PATH"] = os.pathsep.join(
+            entry
+            for entry in saved_path.split(os.pathsep)
+            if not os.path.exists(os.path.join(entry, "claude"))
         )
+        try:
+            switched = self.client(
+                "run", "--name", self.name, "--client", "claude", "--no-attach",
+                check=False,
+            )
+        finally:
+            self.env["PATH"] = saved_path
         self.assertNotEqual(switched.returncode, 0)
         self.assertIn("already running with opencode", switched.stderr)
 
