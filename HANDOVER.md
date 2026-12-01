@@ -15,7 +15,8 @@ the traps we hit, and the next steps.
 - **Source**: `~/src/opencloddie`, branch `main`.  Release commits `9421541`
   (`0.6.19`), `11ed552` (`0.6.20`) and `0517c77` (`0.6.21`) are tagged
   `v0.6.19`, `v0.6.20` and `v0.6.21` on both remotes (`origin` Gitea and
-  `github`); `main` matches both remotes and the working tree is clean.
+  `github`).  The follow-up docs commit `0d2ac88` refreshed this handover;
+  `main` matches both remotes and the working tree is clean.
 - **Working tree**: clean; **Tier 3 v1** (opencode native structured web
   chat) is released in 0.6.21.  Tier 1 + 2 (`ddd7267`) shipped in 0.6.19;
   0.6.20 is the client-switch ordering fix.  Tier 3 adds `OpenCodeChatRunner`
@@ -42,8 +43,8 @@ the traps we hit, and the next steps.
   affect new or restarted sessions).
 - **Session**: the current chat session; cwd `~/src/opencloddie`.  Current mode
   is **chat**; chat history is preserved in the hub and permission mode is
-  `auto`.  The user cleared context after this handover, so the next session
-  should start from this document and `./scripts/test.sh`.
+  `auto`.  The user is clearing context after this handover, so the next
+  session should start from this document and `./scripts/test.sh`.
 - **Next action**: nothing is outstanding for the release.  Optional follow-ups
   are a longer memory soak and message-history reconciliation after an SSE
   reconnect (durable-log gap replay is not viable; see “Tier 3 v1 durable-log
@@ -52,8 +53,10 @@ the traps we hit, and the next steps.
 
 ### Resume checklist for the next session
 
-1. `cd ~/src/opencloddie && git status` — expect a clean tree at `0517c77`
-   (or a later `main`); `git log --oneline -3` should show the 0.6.21 release.
+1. `cd ~/src/opencloddie && git status` — expect a clean tree at `0d2ac88`
+   (or a later `main`); `git log --oneline -3` should show the 0.6.21 release
+   commit `0517c77` and this handover refresh.  The release tag `v0.6.21` is
+   on `0517c77`, not on the docs commit.
 2. Read the “Tier 3 v1” section below, then run `./scripts/test.sh`
    (182 passed / 2 skipped; the tmux kill test may need one rerun).
 3. Quick sanity check of the new surface:
