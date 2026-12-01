@@ -45,11 +45,15 @@ the traps we hit, and the next steps.
   is **chat**; chat history is preserved in the hub and permission mode is
   `auto`.  The user is clearing context after this handover, so the next
   session should start from this document and `./scripts/test.sh`.
-- **Next action**: nothing is outstanding for the release.  Optional follow-ups
-  are a longer memory soak and message-history reconciliation after an SSE
-  reconnect (durable-log gap replay is not viable; see “Tier 3 v1 durable-log
-  finding”).  Do not bump the version, tag or deploy without an explicit
-  request.
+- **Next action**: nothing is outstanding for the release.  A manual-matrix pass
+  on 2026-12-01 covered text/tool, all three mailbox MCP tools, image rejection,
+  project/shared isolation, private-serve crash recovery, TUI detach/reattach,
+  a 20-turn soak and key revocation (results below); no code change was
+  required.  Remaining optional items: multi-model families need additional
+  production keys, a multi-hour (not just 20-turn) memory soak, and
+  message-history reconciliation after an SSE reconnect (durable-log gap replay
+  is not viable; see “Tier 3 v1 durable-log finding”).  Do not bump the
+  version, tag or deploy without an explicit request.
 
 ### Resume checklist for the next session
 
@@ -434,6 +438,47 @@ The last open engineering question was the replay semantics of
   `docs/OPENCODE-CLIENT.md` § 3.9 item 2 and § 7.2.  No code change, version
   bump, release or deploy.
 
+### Manual matrix pass — 2026-12-01 (real opencode 2.4.3)
+
+Run against an isolated loopback hub with `chat.clients=["claude","opencode"]`
+and the working-tree client; production was not reconfigured.  Results:
+
+- **Text/tool**: exact text turn returned `QA-MATRIX-OK`; a shell tool wrote
+  `qa-tool.txt` and a Read tool returned `QA-TOOL-OK`; normalized
+  `assistant_block`/`tool_result` rows and the final result matched.
+- **MCP**: all three mailbox tools worked through opencode's `execute` bridge —
+  `check_mailbox` returned “Mailbox empty.”, `list_sessions` listed the QA
+  sessions, and `send_session_message` queued a message to an offline session.
+- **Image input**: the chat path is text-only by design; submitting an image
+  content block produced a durable error (“opencode chat currently supports
+  text only; image attachments are not available yet”).  The web hides the
+  attach control for opencode (browser QA earlier).
+- **Project-config isolation**: a hostile project `opencode.json` was present;
+  the private server ran with `OPENCODE_CONFIG_PROJECT_DISABLE=1`, per-session
+  `XDG_CONFIG_HOME`/data/state/cache, and a generated config exposing only the
+  gateway provider/model.  A real turn still returned `QA-ISO-OK`; the hostile
+  provider was not loaded.
+- **Shared-service isolation**: a global `opencode serve --service` remained
+  untouched; each chat session had its own private server on its own loopback
+  port with its own XDG dirs/password.
+- **Private-serve crash/restart**: SIGTERM to a private server caused the runner
+  to start a new one on a new port, resume the same opencode session id, and
+  answer `QA-RESTART-OK`.
+- **TUI detach/reattach**: a TUI opencode session survived tmux attach, detach
+  and reattach; the agent and session stayed online.
+- **Longer soak**: 20/20 turns passed.  The private server stayed at ~6.6 GiB
+  VSZ / ~10.2 GiB VmPeak / ~0.35 GiB RSS, under the 16 GiB cap.
+- **Key revocation**: after revoking the QA client key, the next turn failed
+  cleanly with “invalid or revoked opencloddie API key” and returned to idle;
+  no hang or process leak.
+- **Not covered**: the other model families (only the key's installed model is
+  available; additional production keys would be required), a multi-hour soak,
+  and message-history reconciliation after an SSE reconnect.  MCP listing
+  remains lazy/UI-only; tool calls themselves are verified.
+
+No code changes, release or deploy resulted from this pass; production remains
+0.6.21 with opencode chat off by default.
+
 ### Remaining open items (Tier 3 / manual QA)
 
 - The live **approval round-trip**, **form/cancel**, **interrupt**,
@@ -445,14 +490,19 @@ The last open engineering question was the replay semantics of
 - `GET /api/experimental/session/{id}/log` replay semantics: **resolved**
   (2026-12-01) — the endpoint is inactive under `opencode serve`, so it is not
   used for gap recovery.  See “Tier 3 v1 durable-log finding”.
-- Long-session memory: covered by a 10-turn chat soak, not a multi-hour
-  session; `opencode serve`'s `VmPeak` (9.8 GiB) warrants a re-check against
-  the 16 GiB cap before a long production run.  The TUI is startup-verified.
-- `opencode mcp list` / `GET /api/mcp` returned no servers in the isolated
+- Long-session memory: a 20-turn soak passed on 2026-12-01 (private server
+  ~6.6 GiB VSZ, ~10.2 GiB VmPeak, ~0.35 GiB RSS, under the 16 GiB cap).  A
+  multi-hour session remains worth checking before a long production run.
+  `opencode mcp list` / `GET /api/mcp` returned no servers in the isolated
   probe even though the config loaded and tool calls worked; treat listing as
   lazy/UI-only and investigate only if the web UI needs it.
-- Manual matrix against real opencode 2.4.3 (models, image input, MCP tools,
-  detach/reattach, key revocation, project-config isolation, long turns).
+- Manual matrix against real opencode 2.4.3: the testable axes passed on
+  2026-12-01 — text/tool, all three MCP tools, image rejection, project-config
+  and shared-service isolation, private-serve crash recovery, TUI
+  detach/reattach, a 20-turn soak and key revocation (see “Manual matrix pass”
+  above).  Remaining: the other model families need additional production
+  keys; a multi-hour soak is still worthwhile; SSE-reconnect message-history
+  reconciliation is an optional code follow-up, not implemented.
 - Tier 3 v1 (native structured chat) is **released in 0.6.21** behind
   `chat.clients`; see the dedicated section above for limits.
 - **0.6.21 is released and deployed with Tier 3 v1 (default off).**  The
