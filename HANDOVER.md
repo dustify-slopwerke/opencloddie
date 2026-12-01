@@ -15,8 +15,9 @@ the traps we hit, and the next steps.
 - **Source**: `~/src/opencloddie`, branch `main`.  Release commits `9421541`
   (`0.6.19`), `11ed552` (`0.6.20`) and `0517c77` (`0.6.21`) are tagged
   `v0.6.19`, `v0.6.20` and `v0.6.21` on both remotes (`origin` Gitea and
-  `github`).  The follow-up docs commit `0d2ac88` refreshed this handover;
-  `main` matches both remotes and the working tree is clean.
+  `github`).  The follow-up docs commits through `90333b5` (manual matrix
+  results) refreshed this handover; `main` matches both remotes and the working
+  tree is clean.
 - **Working tree**: clean; **Tier 3 v1** (opencode native structured web
   chat) is released in 0.6.21.  Tier 1 + 2 (`ddd7267`) shipped in 0.6.19;
   0.6.20 is the client-switch ordering fix.  Tier 3 adds `OpenCodeChatRunner`
