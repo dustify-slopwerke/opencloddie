@@ -6,6 +6,8 @@ All notable changes to opencloddie are documented here.  The format follows
 
 ## [Unreleased]
 
+## [0.6.19] - 2026-12-01
+
 ### Added
 
 - **opencode CLI relay support (Tier 1 + 2).**  `opencloddie run --client
