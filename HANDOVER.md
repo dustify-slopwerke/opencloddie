@@ -38,10 +38,10 @@ the traps we hit, and the next steps.
 - **Compose**: `~/compose/opencloddie/compose.yml` is pinned to
   `r.dustify.com/opencloddie:latest`. Deploys retag `:latest` to the newly built
   image and recreate; the compose file does not need editing per release.
-- **Local client**: `~/.local/bin/opencloddie` is 0.6.22.  This session's
-  runner and agent were started on 2026-11-30 and still run 0.6.18 code until
-  the session is restarted; the hub/production is 0.6.22 (client changes
-  affect new or restarted sessions).
+- **Local client**: `~/.local/bin/opencloddie` is 0.6.22.  The current session
+  has been restarted on 0.6.22: the launch file and the live `__chat`/`__agent`
+  processes are 0.6.22, so the client and web fixes are active.  Other
+  sessions' client versions may differ.
 - **Session**: the current chat session; cwd `~/src/opencloddie`.  Current mode
   is **chat**; chat history is preserved in the hub and permission mode is
   `auto`.
