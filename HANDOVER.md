@@ -7,92 +7,85 @@ the traps we hit, and the next steps.
 ## Current state
 
 - **Production**: https://oc.dustify.com, container `opencloddie-opencloddie-1`,
-  image `r.dustify.com/opencloddie:latest` (the 0.6.21 image `8fd5fe503ef9`),
-  healthy (`/healthz` via the container → `{"ok":true,"version":"0.6.21",
-  "mode":"web"}`).  opencode chat is still off in production because
-  `chat.clients` keeps its default `["claude"]`; enabling it is a config
-  change plus a restart.
-- **Source**: `~/src/opencloddie`, branch `main`.  Release commits `9421541`
-  (`0.6.19`), `11ed552` (`0.6.20`) and `0517c77` (`0.6.21`) are tagged
-  `v0.6.19`, `v0.6.20` and `v0.6.21` on both remotes (`origin` Gitea and
-  `github`).  The latest commit is `a892aec` (the unreleased macros/usage-label
-  feature commit, on top of the docs handover `5b13b73`); `main` is **one
-  commit ahead of both remotes** and the working tree is clean.
-- **Working tree**: **clean**.  On top of the 0.6.21 release there are two web
-  features committed in `a892aec` (see “Unreleased changes” below): per-user
+  image `r.dustify.com/opencloddie:latest` (the 0.6.22 image
+  `3514e41dbcfd`), healthy (`/healthz` via the container →
+  `{"ok":true,"version":"0.6.22","mode":"web"}`).  opencode chat is still off
+  in production because `chat.clients` keeps its default `["claude"]`;
+  enabling it is a config change plus a restart.
+- **Source**: `~/src/opencloddie`, branch `main`.  Release commits are
+  `28419a4` (`0.6.22`) tagged `v0.6.22`, `0517c77` (`0.6.21`, `v0.6.21`),
+  `11ed552` (`0.6.20`, `v0.6.20`) and `9421541` (`0.6.19`, `v0.6.19`) on both
+  remotes (`origin` Gitea and `github`).  `main` matches both remotes and the
+  working tree is clean.
+- **Working tree**: **clean**.  0.6.22 (release commit `28419a4`) is released
+  and deployed; it ships the two web features from `a892aec`: per-user
   **custom chat macros** (server store, schema v5, header Macros control) and
-  **whole-number OpenCode quota labels**.  No version bump, tag, release or
-  deploy was made, and `a892aec` is not pushed.  **Tier 3 v1** (opencode native structured web chat) is
-  released in 0.6.21.  Tier 1 + 2 (`ddd7267`) shipped in 0.6.19; 0.6.20 is the
-  client-switch ordering fix.
-- **Tests**: full suite **185 passed, 2 skipped** (~110s) with the unreleased
-  macros/usage changes.  That includes the Tier 3 SSE/normalization/contract/
-  gating tests, `StreamShutdownTest`, and the opencode chat end-to-end test
-  (real client + fake `opencode serve` + hub + chat WebSocket).  The E2E left
-  zero child processes on two consecutive runs.  The 0.6.21 release run was
+  **whole-number OpenCode quota labels**.  **Tier 3 v1** (opencode native
+  structured web chat) shipped in 0.6.21.  Tier 1 + 2 (`ddd7267`) shipped in
+  0.6.19; 0.6.20 is the client-switch ordering fix.
+- **Tests**: full suite **185 passed, 2 skipped** (~112s) for the 0.6.22
+  release.  That includes the Tier 3 SSE/normalization/contract/gating tests,
+  `StreamShutdownTest`, and the opencode chat end-to-end test (real client +
+  fake `opencode serve` + hub + chat WebSocket).  The 0.6.21 release run was
   182 passed / 2 skipped.
 - **Release**: `v0.6.19` failed its GitHub Release workflow in the test step
   (`test_opencode_env_and_run` assumed `claude` was on PATH); no 0.6.19
   assets/GHCR were published and the tag remains.  `v0.6.20` fixed the
-  ordering and made that assertion deterministic.  `v0.6.21` (2026-12-01
-  ~06:45 UTC) is green across Release, CI and CodeQL; the GitHub Release has
-  the client, wheel and sdist, and GHCR published multi-arch (amd64/arm64).
+  ordering and made that assertion deterministic.  `v0.6.21` is green across
+  Release, CI and CodeQL.  `v0.6.22` (2026-12-01 ~10:00 UTC) is green across
+  Release, CI and CodeQL; the GitHub Release has the client, wheel and sdist,
+  and GHCR published multi-arch (amd64/arm64).
 - **Compose**: `~/compose/opencloddie/compose.yml` is pinned to
   `r.dustify.com/opencloddie:latest`. Deploys retag `:latest` to the newly built
   image and recreate; the compose file does not need editing per release.
-- **Local client**: `~/.local/bin/opencloddie` is 0.6.21.  This session's
+- **Local client**: `~/.local/bin/opencloddie` is 0.6.22.  This session's
   runner and agent were started on 2026-11-30 and still run 0.6.18 code until
-  the session is restarted; the hub/production is 0.6.21 (client changes
+  the session is restarted; the hub/production is 0.6.22 (client changes
   affect new or restarted sessions).
 - **Session**: the current chat session; cwd `~/src/opencloddie`.  Current mode
   is **chat**; chat history is preserved in the hub and permission mode is
-  `auto`.  The user is clearing context after this handover, so the next
-  session should start from this document and `./scripts/test.sh`.
+  `auto`.
 - **Next action**: the user will test the **opencode CLI integration** next.
-  The unreleased chat-macros and usage-label changes are implemented and
-  verified (185 tests; macros UI exercised in headless Chromium) but not
-  released.  The 2026-12-01 manual-matrix pass covered text/tool, all three
-  mailbox MCP tools, image rejection, project/shared isolation, private-serve
-  crash recovery, TUI detach/reattach, a 20-turn soak and key revocation
-  (results below); no code change was required.  Remaining optional items:
-  multi-model families need additional production keys, a multi-hour (not just
-  20-turn) memory soak, and message-history reconciliation after an SSE
-  reconnect (durable-log gap replay is not viable; see “Tier 3 v1 durable-log
-  finding”).  Do not bump the version, tag, release or deploy without an
-  explicit request.
+  The 0.6.22 chat-macros and usage-label changes are released and live
+  (185 tests; macros UI exercised in headless Chromium; production
+  `GET /api/macros` returns an empty list for the live user).  The 2026-12-01
+  manual-matrix pass covered text/tool, all three mailbox MCP tools, image
+  rejection, project/shared isolation, private-serve crash recovery, TUI
+  detach/reattach, a 20-turn soak and key revocation (results below); no code
+  change was required.  Remaining optional items: multi-model families need
+  additional production keys, a multi-hour (not just 20-turn) memory soak, and
+  message-history reconciliation after an SSE reconnect (durable-log gap
+  replay is not viable; see “Tier 3 v1 durable-log finding”).  Do not bump the
+  version, tag, release or deploy without an explicit request.
 
 ### Resume checklist for the next session
 
-1. `cd ~/src/opencloddie && git status` — the tree is clean.  The
-   **unreleased chat-macros and usage-label** changes are committed as
-   `a892aec` on top of `5b13b73` and are **not pushed**; they are also not
-   version-bumped, tagged, released or deployed.  `git log --oneline -3`
-   should show `a892aec`, `5b13b73` and the 0.6.21 release work below it.
-   The release tag `v0.6.21` is on `0517c77`, not on the docs commits.
-2. Read the “Tier 3 v1” and “Unreleased changes” sections below, then run
-   `./scripts/test.sh` (185 passed / 2 skipped with the unreleased changes;
-   the tmux kill test may need one rerun).
-3. Quick sanity check of the new surface:
+1. `cd ~/src/opencloddie && git status` — the tree is clean and `main` matches
+   both remotes.  `git log --oneline -3` should show the 0.6.22 release commit
+   `28419a4` (tag `v0.6.22`), `5355961` (handover refresh) and `a892aec`
+   (macros/labels feature).  The release tag `v0.6.22` is on `28419a4`.
+2. Read the “Tier 3 v1” and “0.6.22” sections below, then run
+   `./scripts/test.sh` (185 passed / 2 skipped; the tmux kill test may need
+   one rerun).
+3. Quick sanity check of the surface:
    `python3 -m unittest tests.test_opencode_chat tests.test_opencode_chat_e2e -v`
-   and, for the unreleased macros, `python3 -m unittest tests.test_chat_db
-   tests.test_api -v`.
+   and, for macros, `python3 -m unittest tests.test_chat_db tests.test_api -v`.
 4. Live QA is done (round 2): text/tool, permission, form/cancel, interrupt,
    10-turn memory soak and browser QA all passed; the image-attach gating gap
    is fixed.  To reproduce the harness, see “Reproduce the live-QA harness”
    below.  To try it by hand, set `"chat": {"clients": ["claude",
    "opencode"]}` in the server config, restart, install the client, then
    `opencloddie run --chat --client opencode -n <name>` and open the web chat.
-5. Production is 0.6.21 with opencode chat **off** by default.  The former
+5. Production is 0.6.22 with opencode chat **off** by default.  The former
    open item, `GET /api/experimental/session/{id}/log` replay semantics, is
    resolved (endpoint inactive under `opencode serve`; see the finding
    section) and recorded in `docs/OPENCODE-CLIENT.md` § 3.9.  Enabling opencode
    chat, a further release, or a deploy needs the user's explicit request.
 
-## Unreleased changes (2026-12-01, committed `a892aec`)
+## 0.6.22 — custom chat macros and quota labels (released 2026-12-01)
 
-Committed but not pushed, version-bumped, tagged, released or deployed.  Both
-are web-side; the hub and schema changes take effect for a locally rebuilt
-server.
+Released in `28419a4` (tag `v0.6.22`) and deployed.  Both are web-side; the
+hub and schema changes are live in the 0.6.22 container (schema v5).
 
 - **Custom chat macros (v1).**  Per-user saved prompts in a new
   `chat_macros` table (schema **v5**, additive).  Endpoints `GET/POST
@@ -437,7 +430,7 @@ after a reboot); the recipe below is enough to rebuild it.
      where `/client/me` and `/agent/ws` live) and `web_url` = the web port,
      plus the generated api key, model and `opencode_bin`.
 2. **Client**: run the **working-tree** script directly (the installed
-   `~/.local/bin/opencloddie` is 0.6.21 and now has Tier 3, but the working
+   `~/.local/bin/opencloddie` is 0.6.22 and now has Tier 3, but the working
    tree keeps QA reproducible):
    `OPENCLODDIE_CONFIG=... XDG_STATE_HOME=... XDG_CACHE_HOME=... python3
    ~/src/opencloddie/opencloddie/client/opencloddie run --chat --client
@@ -530,8 +523,8 @@ and the working-tree client; production was not reconfigured.  Results:
   and message-history reconciliation after an SSE reconnect.  MCP listing
   remains lazy/UI-only; tool calls themselves are verified.
 
-No code changes, release or deploy resulted from this pass; production remains
-0.6.21 with opencode chat off by default.
+No code changes resulted from this pass; production remained 0.6.21 at the
+time of the pass and is now 0.6.22, still with opencode chat off by default.
 
 ### Remaining open items (Tier 3 / manual QA)
 
@@ -559,12 +552,13 @@ No code changes, release or deploy resulted from this pass; production remains
   reconciliation is an optional code follow-up, not implemented.
 - Tier 3 v1 (native structured chat) is **released in 0.6.21** behind
   `chat.clients`; see the dedicated section above for limits.
-- **0.6.21 is released and deployed with Tier 3 v1 (default off).**  The
-  release commit and deploy are recorded in “Current state” above.
+- **0.6.22 is released and deployed** with the macros and quota-label changes;
+  Tier 3 v1 (default off) remains as released in 0.6.21.  The release commits
+  and deploy are recorded in “Current state” above.
 
-**Backlog:** a new **Custom chat macros** item was added to
-`docs/BACKLOG.md` (saved prompts/actions such as a handover macro and
-`/clear`).
+**Backlog:** the **Custom chat macros** item in `docs/BACKLOG.md` is now
+implemented as v1 (released in 0.6.22); action/auto-send/chained macros and
+slash autocomplete remain follow-ups.
 
 ## 0.6.17 — 2026-11-30
 
@@ -679,7 +673,7 @@ the same endpoint with `{"mode":"chat","force":true}` (headers:
 `Remote-User: <user>` and `X-OpenCloddie-Client: web`). Do not repeat the
 chat→TUI call unless you actually want the terminal.
 
-## What shipped in 0.6.6 – 0.6.21
+## What shipped in 0.6.6 – 0.6.22
 
 The work in this session was the native web chat UI and its reliability.
 
@@ -771,6 +765,11 @@ The work in this session was the native web chat UI and its reliability.
   `opencode serve`, the SSE shutdown fix, and hidden image attachments for
   non-Claude clients.  Also records that opencode's durable session log is
   inactive under `serve`, so gap replay is not offered.
+- **0.6.22** — Custom chat macros: per-user saved prompts in `chat_macros`
+  (schema v5) with `GET/POST /api/macros` and `PATCH/DELETE
+  /api/macros/<id>`, plus a header **Macros** control that fills the composer
+  (and lists the built-in `/clear`).  OpenCode quota percentages render as
+  whole numbers (`28%`, `<1%`).  Released and deployed.
 
 ## Key files
 
@@ -812,7 +811,7 @@ OpenCode CLI Phase 0 commands (version/help, config sources, model list, live
 run, TUI-in-tmux, private `serve`) are in the Appendix of
 `docs/OPENCODE-CLIENT.md`.  The installed binary is
 `~/.opencode/bin/opencode` (not on `PATH`).  Tier 1+2 and Tier 3 are validated
-with the automated suite (185 passed, 2 skipped with the unreleased changes) and against the real opencode
+with the automated suite (185 passed, 2 skipped for 0.6.22) and against the real opencode
 2.4.3 binary (config normalization, model list, `/api/info`, raw SSE frames,
 session create/idempotency, XDG paths).  The CLI/E2E tests use a fake opencode
 2.4.3 binary + server so CI needs no binary.  The web UI changes were not
@@ -847,7 +846,7 @@ GitHub Release workflow runs on the tag and publishes GHCR + assets. See
 - **OpenCode CLI compatibility (Tier 1+2 released 0.6.19, Tier 3 v1 released
   in 0.6.21, deployed with opencode chat off)**: Tier 3 v1 (native web chat)
   is behind `chat.clients`, tested (182 passed / 2 skipped at release; 185
-  with the later unreleased changes), and live-QA'd against real 2.4.3
+  in the 0.6.22 suite), and live-QA'd against real 2.4.3
   (text/tool turn, permission round-trip, form/cancel, interrupt,
   restart/resume, during-turn reaping, 10- and 20-turn memory soaks, browser
   QA; the idle-shutdown SSE hang and the image-attach gating gap were found and
@@ -861,16 +860,17 @@ GitHub Release workflow runs on the tag and publishes GHCR + assets. See
   `OPENCODE_CONFIG` / `OPENCODE_CONFIG_PROJECT_DISABLE`, the
   `capabilities.reasoning` object gotcha, the live gateway result, the Tier 3
   contract).
-- **Custom chat macros**: v1 is implemented in `a892aec` (committed, unpushed,
-  unreleased): per-user saved text prompts plus the built-in `/clear`, managed
-  from the chat header.  Action/auto-send/chained macros remain backlog.
+- **Custom chat macros**: v1 is released in 0.6.22 and live (`a892aec`,
+  release `28419a4`): per-user saved text prompts plus the built-in `/clear`,
+  managed from the chat header.  Action/auto-send/chained macros remain
+  backlog.
 - **Remote sessions after a container recreation**: sessions whose agents run on
   other hosts may be absent from the hub until those agents reconnect or are
   restarted.  Their stored histories and Claude transcripts are unaffected;
   check the live session list rather than treating absence as data loss.
 - **Runner version**: this session's runner/agent started on 2026-11-30 and
   still runs 0.6.18 client code until the session is restarted; the local
-  client binary and production are 0.6.21, so the later client changes apply
+  client binary and production are 0.6.22, so the later client changes apply
   to new or restarted sessions.  If a future session shows stale client
   behaviour, use the controlled upgrade: delete both
   `~/.cache/opencloddie/runner-<sid>.sh` and
@@ -879,9 +879,9 @@ GitHub Release workflow runs on the tag and publishes GHCR + assets. See
 - **Cost estimate for gateway models**: the CLI's price table covers Anthropic
   models. Custom gateway model IDs are priced as `costBasis: "unknown"` (a
   guess), so treat per-turn $ as indicative for those models.
-- **Client versions**: the local client binary is 0.6.21, production serves
-  0.6.21, and this session's runner/agent are 0.6.18 until restarted, so `ctx`
-  and per-turn cost are as released for this session and the 0.6.19–0.6.21
+- **Client versions**: the local client binary is 0.6.22, production serves
+  0.6.22, and this session's runner/agent are 0.6.18 until restarted, so `ctx`
+  and per-turn cost are as released for this session and the 0.6.19–0.6.22
   behaviour applies to new or restarted sessions.  Other sessions are out of
   scope for this handover.
 - **Session memory cap**: default 16384 MiB, set `memory_limit_mb` in the
@@ -910,7 +910,7 @@ GitHub Release workflow runs on the tag and publishes GHCR + assets. See
 - `~/.claude/projects/-home-user-src-opencloddie/memory/MEMORY.md`
 - `~/.claude/projects/-home-user-src-opencloddie/memory/opencloddie-production.md`
   (deploy history, release tags, current production notes)
-- `CHANGELOG.md` (0.6.0–0.6.21 plus the Unreleased section)
+- `CHANGELOG.md` (0.6.0–0.6.22 plus the Unreleased section)
 - `docs/ARCHITECTURE.md`, `docs/API.md`, `docs/CLIENT.md`,
   `docs/CHAT-PROTOCOL.md`, `docs/TROUBLESHOOTING.md`, `docs/RELEASE.md`
 - `docs/OPENCODE-CLIENT.md` (OpenCode CLI compatibility spec + Phase 0
@@ -918,12 +918,15 @@ GitHub Release workflow runs on the tag and publishes GHCR + assets. See
 
 ## Verification snapshot
 
-- Production `0.6.21` healthy (`/healthz` → `{"ok":true,"version":"0.6.21",
-  "mode":"web"}`, 2026-12-01 ~06:50 UTC); the image is `8fd5fe503ef9` and
-  `/install/opencloddie` serves a 0.6.21 client.  The public edge returns a
+- Production `0.6.22` healthy (`/healthz` → `{"ok":true,"version":"0.6.22",
+  "mode":"web"}`, 2026-12-01 ~10:02 UTC); the image is `3514e41dbcfd` and
+  `/install/opencloddie` serves a 0.6.22 client; `GET /api/macros` returns
+  `{"ok":true,"macros":[]}` for the live user.  Release, CI and CodeQL are
+  green for `28419a4`; the GitHub Release has client/wheel/sdist and GHCR
+  `0.6.22` has amd64 and arm64.  The public edge returns a
   302 for `/healthz` (nginx/Authelia), so health was checked through the
-  container address.  Release workflow, CI and CodeQL are green; the GitHub
-  Release has client, wheel and sdist; GHCR `0.6.21` has amd64 and arm64.
+  container address.  (The 0.6.21 release was green and has client/wheel/sdist
+  assets plus GHCR amd64/arm64; 0.6.22's artifacts follow the same workflow.)
 - Verification (2026-12-01, Tier 3 v1): full suite **182 passed, 2 skipped**
   (~108s), including the SSE/normalization/contract/gating tests and the
   opencode chat end-to-end test.  Real 2.4.3 checks (no prompts): XDG
@@ -967,11 +970,10 @@ GitHub Release workflow runs on the tag and publishes GHCR + assets. See
 - Memory cap: generated runner is `bash -n` clean and contains
   `ulimit -v 16777216`; a 3 GB allocation under a 2 GB cap fails with
   `MemoryError`; Claude Code 2.1.332 runs under the 16 GB default.
-- Container health (2026-12-01): `{"ok":true,"version":"0.6.21","mode":"web"}`;
-  local client `~/.local/bin/opencloddie` is 0.6.21.  The opencode Tier 1+2 and
+- Container health (2026-12-01): `{"ok":true,"version":"0.6.22","mode":"web"}`;
+  local client `~/.local/bin/opencloddie` is 0.6.22.  The opencode Tier 1+2 and
   Tier 3 v1 work is released and deployed.  The chat-macros and usage-label
-  changes described above are committed as `a892aec` (unpushed, unreleased);
-  production does not have them.
+  changes are released in 0.6.22 and live; production has them.
 
 ## Tier 3 v1 change set (released in 0.6.21, 2026-12-01)
 
