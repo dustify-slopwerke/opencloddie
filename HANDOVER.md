@@ -7,56 +7,56 @@ the traps we hit, and the next steps.
 ## Current state
 
 - **Production**: https://oc.dustify.com, container `opencloddie-opencloddie-1`,
-  image `r.dustify.com/opencloddie:latest` (the 2026-12-02 quick-macro build
-  `261e5bd12d24`, also tagged `:0.6.22`), healthy (`/healthz` via the
-  container → `{"ok":true,"version":"0.6.22","mode":"web"}`).  opencode chat
+  image `r.dustify.com/opencloddie:latest` (the 0.6.23 build `51c5cdabe115`,
+  also tagged `:0.6.23` and `:f6c3a93`), healthy (`/healthz` via the
+  container → `{"ok":true,"version":"0.6.23","mode":"web"}`).  opencode chat
   is still off in production because `chat.clients` keeps its default
   `["claude"]`; enabling it is a config change plus a restart.
-- **Source**: `~/src/opencloddie`, branch `main`.  The latest local feature
-  commits are `88de769` (**subagent board**) and `34217d2` (quick-send macro
-  buttons), on top of the released 0.6.22 commit `28419a4` (tag `v0.6.22`).
-  Both feature commits are **local only**; `main` is ahead of `origin` and
-  `github` and has not been pushed.  Older release commits are `0517c77`
+- **Source**: `~/src/opencloddie`, branch `main`.  Release `f6c3a93` (tag
+  `v0.6.23`) is pushed to both remotes; `main` matches `origin` and `github`.
+  The release includes the subagent board (`88de769`), quick-send macros
+  (`34217d2`) and the pre-release handover (`80a892b`) on top of the 0.6.22
+  release `28419a4` (tag `v0.6.22`).  Older release commits are `0517c77`
   (`0.6.21`), `11ed552` (`0.6.20`) and `9421541` (`0.6.19`).
-- **Working tree**: clean after the handover commit.  The quick-macro build
-  is what production is running; the subagent board is committed but **not
-  built, released, pushed or deployed**.  0.6.22 (release commit `28419a4`)
-  remains the released version; it ships the two web features from `a892aec`:
-  per-user **custom chat macros** (server store, schema v5, header Macros
-  control) and **whole-number OpenCode quota labels**.  **Tier 3 v1**
-  (opencode native structured web chat) shipped in 0.6.21.  Tier 1 + 2
-  (`ddd7267`) shipped in 0.6.19; 0.6.20 is the client-switch ordering fix.
-- **Tests**: full suite **191 passed, 2 skipped** (~120s), last run
-  2026-12-12 after the subagent board.  The new `test_chat_subagents.py`
-  covers the derived index, names, nested records, status transitions,
-  reset, pagination and owner checks.  The suite still includes the Tier 3
-  SSE/normalization/contract/gating tests, `StreamShutdownTest`, and the
-  opencode chat end-to-end test.  Browser QA for the board ran in headless
-  Chromium at 1400×900 and 390×844 (auto-open, tiles, inline labels, mobile
-  list/detail and no JS errors); there is no automated JS test harness.
-  The 0.6.21 release run was 182 passed / 2 skipped.
+- **Working tree**: clean after the post-deploy handover commit.  0.6.23
+  ships the **subagent board** and the quick-send macro buttons; it also
+  retains per-user **custom chat macros** (server store, schema v5, header
+  Macros control) and **whole-number OpenCode quota labels** from 0.6.22.
+  **Tier 3 v1** (opencode native structured web chat) shipped in 0.6.21.
+  Tier 1 + 2 (`ddd7267`) shipped in 0.6.19; 0.6.20 is the client-switch
+  ordering fix.
+- **Tests**: full suite **191 passed, 2 skipped** (~114–119s), run for the
+  0.6.23 release and again by the release helper.  The new
+  `test_chat_subagents.py` covers the derived index, names, nested records,
+  status transitions, reset, pagination and owner checks.  The suite still
+  includes the Tier 3 SSE/normalization/contract/gating tests,
+  `StreamShutdownTest`, and the opencode chat end-to-end test.  Browser QA
+  for the board ran in headless Chromium at 1400×900 and 390×844 (auto-open,
+  tiles, inline labels, mobile list/detail and no JS errors); there is no
+  automated JS test harness.  The 0.6.21 release run was 182 passed /
+  2 skipped.
 - **Release**: `v0.6.19` failed its GitHub Release workflow in the test step
   (`test_opencode_env_and_run` assumed `claude` was on PATH); no 0.6.19
   assets/GHCR were published and the tag remains.  `v0.6.20` fixed the
-  ordering and made that assertion deterministic.  `v0.6.21` is green across
-  Release, CI and CodeQL.  `v0.6.22` (2026-12-01 ~10:00 UTC) is green across
-  Release, CI and CodeQL; the GitHub Release has the client, wheel and sdist,
-  and GHCR published multi-arch (amd64/arm64).
+  ordering and made that assertion deterministic.  `v0.6.21`, `v0.6.22` and
+  `v0.6.23` are green across Release, CI and CodeQL.  `v0.6.23` has the
+  client, wheel and sdist on the GitHub Release; GHCR published multi-arch
+  amd64/arm64 with provenance.
 - **Compose**: `~/compose/opencloddie/compose.yml` is pinned to
   `r.dustify.com/opencloddie:latest`. Deploys retag `:latest` to the newly built
   image and recreate; the compose file does not need editing per release.
-- **Local client**: `~/.local/bin/opencloddie` is 0.6.22.  The current session
-  has been restarted on 0.6.22: the launch file and the live `__chat`/`__agent`
-  processes are 0.6.22, so the client and web fixes are active.  Other
+- **Local client**: `~/.local/bin/opencloddie` is **0.6.23**, installed from
+  the deployed `/install/opencloddie`.  The current session's live runner and
+  agent were started before this release and keep their 0.6.22 process until
+  restarted; the hub and web assets are 0.6.23, so the board is live.  Other
   sessions' client versions may differ.
 - **Session**: the current chat session; cwd `~/src/opencloddie`.  Current mode
   is **chat**; chat history is preserved in the hub and permission mode is
   `auto`.
-- **Next action**: the subagent board is committed (`88de769`) but **not
-  deployed**; 0.6.22 remains the released version and production still runs
-  the 2026-12-02 quick-macro image.  The user has explicitly deferred deploy.
-  To try it before a release, build and run the local image, or wait for an
-  explicit release/deploy request.  The 2026-12-01 manual-matrix pass covered
+- **Next action**: use the subagent board in the live chat.  The desktop rail
+  auto-opens when the preference is on; the activity badge opens it after
+  completion, and inline `Task`/`Agent` blocks have **Open**.  Mobile uses the
+  full-screen list/detail view.  The 2026-12-01 manual-matrix pass covered
   text/tool, all three mailbox MCP tools, image rejection, project/shared
   isolation, private-serve crash recovery, TUI detach/reattach, a 20-turn
   soak and key revocation (results below); no code change was required.
@@ -64,23 +64,22 @@ the traps we hit, and the next steps.
   keys, a multi-hour (not just 20-turn) memory soak, and message-history
   reconciliation after an SSE reconnect (durable-log gap replay is not
   viable; see “Tier 3 v1 durable-log finding”).  Do not bump the version,
-  tag, push, release or deploy again without an explicit request.
+  tag, release or deploy again without an explicit request.
 
 ### Resume checklist for the next session
 
-1. `cd ~/src/opencloddie && git status` — expect a clean tree and `main` three
-   commits ahead of both remotes: `88de769` (subagent board), `34217d2`
-   (quick-send macros) and the handover commit, on top of the 0.6.22 release
-   commit `28419a4`.  Decide with the user whether to push/release before
-   further work.
+1. `cd ~/src/opencloddie && git status` — expect a clean tree and `main`
+   matching both remotes at `f6c3a93` (tag `v0.6.23`).  The release includes
+   `88de769` (subagent board), `34217d2` (quick-send macros) and `80a892b`
+   (pre-release handover).
 2. Read the “Subagent board”, “Quick-send macro buttons”, “Tier 3 v1” and
-   “0.6.22” sections below, then run `./scripts/test.sh` (191 passed /
+   “0.6.23” sections below, then run `./scripts/test.sh` (191 passed /
    2 skipped; the tmux kill test may need one rerun).
 3. Quick sanity check of the board surface:
    `python3 -m unittest tests.test_chat_subagents tests.test_chat_assets -v`.
-   For a browser pass, serve the app and load a session with a `Task`/`Agent`
-   call; check the desktop rail, the inline **Open** row, mobile list/detail,
-   a finished collapsed box, and `/clear`.
+   In the live app, open a session with a `Task`/`Agent` call and check the
+   desktop rail, inline **Open**, mobile list/detail, finished collapse and
+   `/clear`.
 4. Live QA for opencode is done (round 2): text/tool, permission,
    form/cancel, interrupt, 10-turn memory soak and browser QA all passed; the
    image-attach gating gap is fixed.  To reproduce the harness, see
@@ -88,20 +87,20 @@ the traps we hit, and the next steps.
    `"chat": {"clients": ["claude", "opencode"]}` in the server config,
    restart, install the client, then
    `opencloddie run --chat --client opencode -n <name>` and open the web chat.
-5. Production is 0.6.22 with opencode chat **off** by default, running the
-   2026-12-02 quick-macro image `261e5bd12d24` (tagged `:latest` and
-   `:0.6.22`) while still reporting 0.6.22.  The former
-   open item, `GET /api/experimental/session/{id}/log` replay semantics, is
+5. Production is **0.6.23** with opencode chat **off** by default, running
+   image `51c5cdabe115` (tagged `:latest`, `:0.6.23` and `:f6c3a93`).
+   `/healthz` reports 0.6.23 and `/subagents.js` is served.  The former open
+   item, `GET /api/experimental/session/{id}/log` replay semantics, is
    resolved (endpoint inactive under `opencode serve`; see the finding
    section) and recorded in `docs/OPENCODE-CLIENT.md` § 3.9.  Enabling opencode
    chat, a further release, or another deploy needs the user's explicit
    request.
 
-## Subagent board (committed 2026-12-12, not deployed)
+## Subagent board (released and deployed 2026-12-12)
 
-Commit `88de769`.  No schema migration, no version bump, no image build and no
-deploy.  The hub projects `Task`/`Agent` tool-use blocks and their child events
-(`parent_tool_use_id`) from `chat_events`; the name prefers the Task
+Commit `88de769`, included in release `f6c3a93` / tag `v0.6.23`.  No schema
+migration.  The hub projects `Task`/`Agent` tool-use blocks and their child
+events (`parent_tool_use_id`) from `chat_events`; the name prefers the Task
 `description`, then `subagent_type`.  The matching parent `tool_result` closes
 a subagent; an unfinished subagent from a previous turn or an idle/offline
 session is shown as `interrupted`.
@@ -132,7 +131,9 @@ session is shown as `interrupted`.
   390×844 exercised auto-open, one expanded active slot, finished collapse,
   inline labels, mobile list/detail and no JS errors.  No JS test harness
   exists; the browser pass is manual/reproducible with a fake ChatView/API
-  page.  Not deployed, so production behavior is unchanged.
+  page.  Deployed as 0.6.23; production `/healthz` reports 0.6.23 and serves
+  `/subagents.js` (42,715 bytes), `/chat.js` (contains `SubagentBoard`) and
+  `/chat.css` (contains `.chat-subagents`).
 
 ## Quick-send macro buttons (deployed 2026-12-02, committed 2026-12-12)
 
@@ -165,6 +166,35 @@ health endpoints report 0.6.22).
 - Live check to do: in the web chat, click `clear`/`handover` once (pill
   turns green), click again (message sends, composer draft unchanged); open
   **Macros** and confirm Insert still fills the composer.
+
+## 0.6.23 — subagent board and quick-send macros (released 2026-12-12)
+
+Release commit `f6c3a93`, tag `v0.6.23` on both remotes.  Release, CI and
+CodeQL green.  GitHub Release has the client (`287,605` bytes), wheel
+(`opencloddie-0.6.23-py3-none-any.whl`) and sdist
+(`opencloddie-0.6.23.tar.gz`); GHCR published multi-arch amd64/arm64 with
+provenance (`sha256:136293…` index).  The local registry image is
+`r.dustify.com/opencloddie:latest` = `:0.6.23` = `:f6c3a93`
+(`51c5cdabe115`, registry digest `sha256:8c164c…`).
+
+- **Subagent board** (`88de769`): see the section above.  Claude
+  `Task`/`Agent` calls get a desktop main+rail board, a mobile list/detail
+  sheet, inline named/status headers with **Open**, a persistent activity
+  badge after completion, and owner-only derived endpoints.  No schema
+  change.
+- **Quick-send macros** (`34217d2`): header pills arm on first click and send
+  on second without touching the composer.  This was previously deployed on
+  top of 0.6.22; 0.6.23 is the first tagged release containing it.
+- **Verification:** 191 passed / 2 skipped (release run and helper run).
+  Production container `opencloddie-opencloddie-1` is healthy; in-container
+  `/healthz` on both listeners returns `{"ok":true,"version":"0.6.23"}`.
+  `/subagents.js`, `/chat.js` and `/chat.css` contain the board; the local
+  client was updated to 0.6.23 from `/install/opencloddie`.
+- **Deployment:** compose remains pinned to `r.dustify.com/opencloddie:latest`
+  and was recreated; no compose edit.  The current session's running
+  runner/agent remain on their pre-update process until restarted, but the
+  hub and served web assets are 0.6.23, so the board is live.  opencode chat
+  remains off by default.
 
 ## 0.6.22 — custom chat macros and quota labels (released 2026-12-01)
 
@@ -960,10 +990,10 @@ GitHub Release workflow runs on the tag and publishes GHCR + assets. See
   other hosts may be absent from the hub until those agents reconnect or are
   restarted.  Their stored histories and Claude transcripts are unaffected;
   check the live session list rather than treating absence as data loss.
-- **Runner version**: this session's runner/agent started on 2026-11-30 and
-  still runs 0.6.18 client code until the session is restarted; the local
-  client binary and production are 0.6.22, so the later client changes apply
-  to new or restarted sessions.  If a future session shows stale client
+- **Runner version**: this session's runner/agent were started before the
+  0.6.23 release and keep their previous process until the session is
+  restarted; the local client binary and production are 0.6.23, so later
+  client changes apply to new or restarted sessions.  If a future session shows stale client
   behaviour, use the controlled upgrade: delete both
   `~/.cache/opencloddie/runner-<sid>.sh` and
   `~/.local/state/opencloddie/runner-<sid>.sh`, then `opencloddie run --name ...
@@ -971,10 +1001,10 @@ GitHub Release workflow runs on the tag and publishes GHCR + assets. See
 - **Cost estimate for gateway models**: the CLI's price table covers Anthropic
   models. Custom gateway model IDs are priced as `costBasis: "unknown"` (a
   guess), so treat per-turn $ as indicative for those models.
-- **Client versions**: the local client binary is 0.6.22, production serves
-  0.6.22, and this session's runner/agent are 0.6.18 until restarted, so `ctx`
-  and per-turn cost are as released for this session and the 0.6.19–0.6.22
-  behaviour applies to new or restarted sessions.  Other sessions are out of
+- **Client versions**: the local client binary and production are 0.6.23;
+  this session's runner/agent predate the release and keep their previous
+  process until restarted, so later client behaviour applies to new or
+  restarted sessions.  Other sessions are out of
   scope for this handover.
 - **Session memory cap**: default 16384 MiB, set `memory_limit_mb` in the
   client config or `OPENCLODDIE_MEMORY_LIMIT_MB`, `0` disables. Existing
@@ -1002,7 +1032,7 @@ GitHub Release workflow runs on the tag and publishes GHCR + assets. See
 - `~/.claude/projects/-home-user-src-opencloddie/memory/MEMORY.md`
 - `~/.claude/projects/-home-user-src-opencloddie/memory/opencloddie-production.md`
   (deploy history, release tags, current production notes)
-- `CHANGELOG.md` (0.6.0–0.6.22 plus the Unreleased section)
+- `CHANGELOG.md` (0.6.0–0.6.23 plus the Unreleased section)
 - `docs/ARCHITECTURE.md`, `docs/API.md`, `docs/CLIENT.md`,
   `docs/CHAT-PROTOCOL.md`, `docs/TROUBLESHOOTING.md`, `docs/RELEASE.md`
 - `docs/OPENCODE-CLIENT.md` (OpenCode CLI compatibility spec + Phase 0
@@ -1010,15 +1040,13 @@ GitHub Release workflow runs on the tag and publishes GHCR + assets. See
 
 ## Verification snapshot
 
-- Production `0.6.22` healthy (2026-12-02 ~04:36 UTC, in-container `/healthz`
-  → `{"ok":true,"version":"0.6.22","mode":"web"}` and `"mode":"api"`); the
-  image is `261e5bd12d24` (2026-12-02 quick-macro build, tagged `:latest` and
-  `:0.6.22`), and the served `/chat.js` and `/chat.css` contain
-  `chat-macro-quick`.  `/install/opencloddie` serves a 0.6.22 client;
-  `GET /api/macros` returned `{"ok":true,"macros":[]}` at the 0.6.22 check
-  (the user now has saved macros, e.g. `handover`).  Release, CI and CodeQL
-  are green for `28419a4`; the GitHub Release has client/wheel/sdist and GHCR
-  `0.6.22` has amd64 and arm64.  The public edge returns a
+- Production `0.6.23` healthy (2026-12-12, in-container `/healthz` →
+  `{"ok":true,"version":"0.6.23","mode":"web"}` and `"mode":"api"`); the image
+  is `51c5cdabe115` (tagged `:latest`, `:0.6.23` and `:f6c3a93`), and the
+  served `/subagents.js`, `/chat.js` and `/chat.css` contain the board.
+  `/install/opencloddie` serves a 0.6.23 client.  Release, CI and CodeQL are
+  green for `f6c3a93`; the GitHub Release has client/wheel/sdist and GHCR
+  `0.6.23` has amd64 and arm64.  The public edge returns a
   302 for `/healthz` (nginx/Authelia), so health was checked through the
   container address.  (The 0.6.21 release was green and has client/wheel/sdist
   assets plus GHCR amd64/arm64; 0.6.22's artifacts follow the same workflow.)
@@ -1065,10 +1093,10 @@ GitHub Release workflow runs on the tag and publishes GHCR + assets. See
 - Memory cap: generated runner is `bash -n` clean and contains
   `ulimit -v 16777216`; a 3 GB allocation under a 2 GB cap fails with
   `MemoryError`; Claude Code 2.1.332 runs under the 16 GB default.
-- Container health (2026-12-01): `{"ok":true,"version":"0.6.22","mode":"web"}`;
-  local client `~/.local/bin/opencloddie` is 0.6.22.  The opencode Tier 1+2 and
-  Tier 3 v1 work is released and deployed.  The chat-macros and usage-label
-  changes are released in 0.6.22 and live; production has them.
+- Container health (2026-12-12): `{"ok":true,"version":"0.6.23","mode":"web"}`
+  and `"mode":"api"`; local client `~/.local/bin/opencloddie` is 0.6.23.  The
+  opencode Tier 1+2 and Tier 3 v1 work is released and deployed.  The subagent
+  board, chat-macros and usage-label changes are live in 0.6.23.
 
 ## Tier 3 v1 change set (released in 0.6.21, 2026-12-01)
 
