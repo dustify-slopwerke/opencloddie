@@ -805,6 +805,24 @@ class Database:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    def chat_events_all(
+        self, session_id: str, limit: int = 10000
+    ) -> list[dict[str, Any]]:
+        """Visible events for the current conversation, oldest first.
+
+        The subagent projection needs the whole conversation to resolve a
+        subagent's start metadata and completion; the per-session retention
+        cap is normally 5,000, so one bounded read is cheaper than paging.
+        """
+        start = self.chat_conversation_start(session_id)
+        with self.lock:
+            rows = self.conn.execute(
+                "SELECT * FROM chat_events WHERE session_id=? AND seq>? "
+                "ORDER BY seq ASC LIMIT ?",
+                (session_id, start, min(50000, max(1, int(limit)))),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def chat_events_before(
         self, session_id: str, before_seq: int, limit: int = 200
     ) -> list[dict[str, Any]]:

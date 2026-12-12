@@ -494,6 +494,7 @@ class Handler(BaseHTTPRequestHandler):
             "/stats.js",
             "/chat.js",
             "/chat-render.js",
+            "/subagents.js",
             "/chat.css",
             "/style.css",
             "/favicon.svg",
@@ -877,6 +878,47 @@ class Handler(BaseHTTPRequestHandler):
                     },
                 )
             raise AuthError(405, "method not allowed")
+
+        match = re.fullmatch(
+            r"/api/sessions/([A-Za-z0-9_-]+)/chat/subagents", path
+        )
+        if match:
+            if not app.chat.enabled:
+                raise AuthError(404, "chat is disabled", "chat_disabled")
+            session_id = match.group(1)
+            session = app.db.get_session(session_id)
+            if not session or session["user_id"] != identity.user_id:
+                raise AuthError(404, "session not found", "not_found")
+            self._require_chat_client(session)
+            if method not in ("GET", "HEAD"):
+                raise AuthError(405, "method not allowed")
+            data = app.chat.list_subagents(session_id, identity.user_id)
+            return self._send_json(200, {"ok": True, **data})
+
+        match = re.fullmatch(
+            r"/api/sessions/([A-Za-z0-9_-]+)/chat/subagents/([^/]+)", path
+        )
+        if match:
+            if not app.chat.enabled:
+                raise AuthError(404, "chat is disabled", "chat_disabled")
+            session_id = match.group(1)
+            session = app.db.get_session(session_id)
+            if not session or session["user_id"] != identity.user_id:
+                raise AuthError(404, "session not found", "not_found")
+            self._require_chat_client(session)
+            if method not in ("GET", "HEAD"):
+                raise AuthError(405, "method not allowed")
+            query = self._query()
+            limit = _int_param(query, "limit", 200)
+            before = _int_param(query, "before_seq", 0, minimum=0)
+            data = app.chat.subagent_detail(
+                session_id,
+                identity.user_id,
+                unquote(match.group(2)),
+                before_seq=before,
+                limit=limit,
+            )
+            return self._send_json(200, {"ok": True, **data})
 
         match = re.fullmatch(
             r"/api/sessions/([A-Za-z0-9_-]+)/chat/search", path

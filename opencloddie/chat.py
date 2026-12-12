@@ -26,6 +26,29 @@ IMAGE_MEDIA_TYPES = frozenset(
     {"image/png", "image/jpeg", "image/gif", "image/webp"}
 )
 
+# Claude's Task/Agent tool names.  The subagent projection is deliberately
+# conservative: anything else is an ordinary tool call, not a pane.
+SUBAGENT_TOOL_NAMES = frozenset({"agent", "task"})
+SUBAGENT_BUSY_STATUSES = frozenset(
+    {
+        "thinking",
+        "working",
+        "running",
+        "streaming",
+        "tool",
+        "tool_use",
+        "compacting",
+        "retrying",
+        "busy",
+        "waiting",
+        "waiting_permission",
+        "starting",
+        "restarting",
+        "interrupting",
+    }
+)
+
+
 def _json(value: Any, default: Any) -> Any:
     if isinstance(value, (dict, list)):
         return value
@@ -83,6 +106,12 @@ class ChatBroker:
         self._viewers: dict[str, dict[int, queue.Queue]] = {}
         self._viewer_ids = itertools.count(1)
         self._timers: dict[str, threading.Timer] = {}
+        # Derived from chat_events on demand.  The key includes the state status
+        # so an idle/offline transition recomputes "interrupted" without a new
+        # event being appended.
+        self._subagent_cache: dict[
+            str, tuple[tuple[int, int, str], list[dict[str, Any]]]
+        ] = {}
 
     # ------------------------------------------------------------------ state
     def _state_row(self, session_id: str) -> dict[str, Any]:
@@ -170,6 +199,239 @@ class ChatBroker:
             "events": [self.public_event(row) for row in rows],
             "pending": [self.public_permission(row) for row in pending],
             "state": state,
+        }
+
+    # --------------------------------------------------------------- subagents
+    @staticmethod
+    def _clean_subagent_text(value: Any, limit: int) -> str:
+        if isinstance(value, (dict, list)):
+            try:
+                text = json.dumps(value, separators=(",", ":"))
+            except (TypeError, ValueError):
+                text = str(value)
+        else:
+            text = str(value or "")
+        text = text.strip()
+        if len(text) > limit:
+            return text[:limit] + "…"
+        return text
+
+    def _subagent_records(self, session_id: str) -> list[dict[str, Any]]:
+        """Project Task/Agent calls out of the durable event stream.
+
+        The event log is the source of truth.  Keeping this derived means the
+        view works for sessions that predate the feature, survives a hub
+        restart, and cannot drift from the transcript.  Results are cached by
+        (last_seq, /clear boundary, session status); appending an event
+        invalidates the entry.
+        """
+        state = self._state_row(session_id)
+        status = str(state.get("status") or "offline")
+        start = self.app.db.chat_conversation_start(session_id)
+        key = (int(state.get("last_seq") or 0), start, status)
+        with self._lock:
+            cached = self._subagent_cache.get(session_id)
+            if cached and cached[0] == key:
+                return cached[1]
+
+        rows = self.app.db.chat_events_all(
+            session_id, max(10000, int(self.max_events_per_session) + 64)
+        )
+        agents: dict[str, dict[str, Any]] = {}
+
+        def touch(parent_id: str, row: dict[str, Any]) -> None:
+            agent = agents.get(parent_id)
+            if not agent:
+                return
+            seq = int(row.get("seq") or 0)
+            if seq >= int(agent.get("last_seq") or 0):
+                agent["last_seq"] = seq
+                agent["last_at"] = row.get("created_at") or agent.get("last_at")
+            agent["event_count"] = int(agent.get("event_count") or 0) + 1
+
+        for row in rows:
+            payload = _json(row.get("payload"), {})
+            if not isinstance(payload, dict):
+                continue
+            parent_id = str(payload.get("parent_tool_use_id") or "")
+            if parent_id:
+                touch(parent_id, row)
+
+            kind = str(row.get("kind") or "")
+            block = payload.get("block")
+            if (
+                kind == "assistant_block"
+                and isinstance(block, dict)
+                and str(block.get("type") or "") in ("tool_use", "server_tool_use")
+            ):
+                tool_name = str(block.get("name") or "")
+                if tool_name.lower() in SUBAGENT_TOOL_NAMES:
+                    subagent_id = str(block.get("id") or "")
+                    if subagent_id and subagent_id not in agents:
+                        data = block.get("input")
+                        if isinstance(data, str):
+                            data = _json(data, {})
+                        if not isinstance(data, dict):
+                            data = {}
+                        description = self._clean_subagent_text(
+                            data.get("description") or data.get("name") or "", 160
+                        )
+                        sub_type = self._clean_subagent_text(
+                            data.get("subagent_type")
+                            or data.get("subagentType")
+                            or data.get("agent_type")
+                            or data.get("agentType")
+                            or "",
+                            80,
+                        )
+                        prompt = self._clean_subagent_text(
+                            data.get("prompt") or data.get("message") or "", 32768
+                        )
+                        started_seq = int(row.get("seq") or 0)
+                        created = row.get("created_at") or ""
+                        agents[subagent_id] = {
+                            "id": subagent_id,
+                            "parent_id": parent_id,
+                            "name": description
+                            or sub_type
+                            or f"Subagent {subagent_id[-8:]}",
+                            "type": sub_type or tool_name or "subagent",
+                            "tool": tool_name,
+                            "prompt": prompt,
+                            "status": "running",
+                            "started_seq": started_seq,
+                            "started_at": created,
+                            "last_seq": started_seq,
+                            "last_at": created,
+                            "finished_seq": 0,
+                            "finished_at": "",
+                            "event_count": 0,
+                            "turn_id": str(row.get("turn_id") or ""),
+                            "error": "",
+                        }
+
+            if kind == "tool_result":
+                result_id = str(payload.get("tool_use_id") or payload.get("id") or "")
+                agent = agents.get(result_id)
+                if agent and not agent.get("finished_seq"):
+                    is_error = bool(payload.get("is_error"))
+                    finished_seq = int(row.get("seq") or 0)
+                    agent["status"] = "error" if is_error else "done"
+                    agent["finished_seq"] = finished_seq
+                    agent["finished_at"] = row.get("created_at") or agent.get("last_at")
+                    if finished_seq >= int(agent.get("last_seq") or 0):
+                        agent["last_seq"] = finished_seq
+                        agent["last_at"] = agent["finished_at"]
+                    if is_error:
+                        agent["error"] = self._clean_subagent_text(
+                            payload.get("content") or payload.get("error") or "",
+                            500,
+                        )
+
+        busy = status in SUBAGENT_BUSY_STATUSES
+        current_turn = str(state.get("turn_id") or "")
+        for agent in agents.values():
+            parent = agents.get(str(agent.get("parent_id") or ""))
+            parent_finished = bool(
+                parent and parent.get("status") in ("done", "error", "interrupted")
+            )
+            stale_turn = bool(
+                current_turn
+                and agent.get("turn_id")
+                and str(agent.get("turn_id")) != current_turn
+            )
+            if agent.get("status") == "running" and (
+                not busy or parent_finished or stale_turn
+            ):
+                agent["status"] = "interrupted"
+                agent["finished_seq"] = agent.get("last_seq") or 0
+                agent["finished_at"] = agent.get("last_at") or ""
+            agent["active"] = agent.get("status") == "running"
+
+        records = sorted(
+            agents.values(),
+            key=lambda item: (int(item.get("started_seq") or 0), str(item.get("id") or "")),
+        )
+        with self._lock:
+            self._subagent_cache[session_id] = (key, records)
+        return records
+
+    @staticmethod
+    def public_subagent(
+        record: dict[str, Any], *, include_prompt: bool = False
+    ) -> dict[str, Any]:
+        result = {
+            "id": record.get("id") or "",
+            "parent_id": record.get("parent_id") or "",
+            "name": record.get("name") or "Subagent",
+            "type": record.get("type") or "subagent",
+            "tool": record.get("tool") or "",
+            "status": record.get("status") or "running",
+            "active": bool(record.get("active")),
+            "started_seq": int(record.get("started_seq") or 0),
+            "started_at": record.get("started_at") or "",
+            "last_seq": int(record.get("last_seq") or 0),
+            "last_at": record.get("last_at") or "",
+            "finished_seq": int(record.get("finished_seq") or 0),
+            "finished_at": record.get("finished_at") or "",
+            "event_count": int(record.get("event_count") or 0),
+            "turn_id": record.get("turn_id") or "",
+            "error": record.get("error") or "",
+        }
+        if include_prompt:
+            result["prompt"] = record.get("prompt") or ""
+        return result
+
+    def list_subagents(self, session_id: str, user_id: int) -> dict[str, Any]:
+        self._check_owner(session_id, user_id)
+        records = self._subagent_records(session_id)
+        active = sum(1 for record in records if record.get("active"))
+        state = self._state_row(session_id)
+        return {
+            "subagents": [self.public_subagent(record) for record in records],
+            "active_count": active,
+            "total": len(records),
+            "last_seq": int(state.get("last_seq") or 0),
+        }
+
+    def subagent_detail(
+        self,
+        session_id: str,
+        user_id: int,
+        subagent_id: str,
+        *,
+        before_seq: int = 0,
+        limit: int = 200,
+    ) -> dict[str, Any]:
+        self._check_owner(session_id, user_id)
+        records = self._subagent_records(session_id)
+        record = next(
+            (item for item in records if str(item.get("id")) == str(subagent_id)),
+            None,
+        )
+        if record is None:
+            raise ChatError(404, "subagent not found", "not_found")
+
+        rows = self.app.db.chat_events_all(
+            session_id, max(10000, int(self.max_events_per_session) + 64)
+        )
+        matching: list[dict[str, Any]] = []
+        for row in rows:
+            payload = _json(row.get("payload"), {})
+            if not isinstance(payload, dict):
+                continue
+            if str(payload.get("parent_tool_use_id") or "") != str(subagent_id):
+                continue
+            if before_seq and int(row.get("seq") or 0) >= int(before_seq):
+                continue
+            matching.append(row)
+        limit = min(500, max(1, int(limit)))
+        page = matching[-limit:]
+        return {
+            "subagent": self.public_subagent(record, include_prompt=True),
+            "events": [self.public_event(row) for row in page],
+            "has_more": len(matching) > len(page),
+            "oldest_seq": int(page[0]["seq"]) if page else 0,
         }
 
     # ---------------------------------------------------------------- viewers
@@ -330,6 +592,9 @@ class ChatBroker:
             payload,
             turn_id=turn_id,
         )
+        if inserted:
+            with self._lock:
+                self._subagent_cache.pop(session_id, None)
         if inserted and seq and seq % 100 == 0:
             if (
                 self.app.db.chat_event_count(session_id)
@@ -1080,6 +1345,8 @@ class ChatBroker:
 
     def delete_history(self, session_id: str, user_id: int) -> int:
         self._check_owner(session_id, user_id)
+        with self._lock:
+            self._subagent_cache.pop(session_id, None)
         deleted = self.app.db.delete_chat_history(session_id)
         self._broadcast(
             session_id,
@@ -1095,6 +1362,8 @@ class ChatBroker:
         if not self.enabled:
             return
         self.app.db.purge_chat(int(self.cfg.get("retention_days") or 30))
+        with self._lock:
+            self._subagent_cache.clear()
         # Timers die with the process; expire anything that outlived a restart.
         for row in self.app.db.chat_permissions_stale(iso()):
             self._expire(row["id"])
@@ -1114,6 +1383,7 @@ class ChatBroker:
     def session_removed(self, session_id: str) -> None:
         with self._lock:
             self._viewers.pop(session_id, None)
+            self._subagent_cache.pop(session_id, None)
         pending = self.app.db.chat_permissions_pending(session_id)
         with self._lock:
             for row in pending:

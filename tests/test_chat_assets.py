@@ -28,6 +28,7 @@ class ChatAssetsTest(unittest.TestCase):
         expected = {
             "/chat.js": b"window.ChatView",
             "/chat-render.js": b"window.ChatRender",
+            "/subagents.js": b"window.SubagentBoard",
             "/chat.css": b".chat-pane",
             "/vendor/marked.min.js": b"marked",
             "/vendor/purify.min.js": b"DOMPurify",
@@ -59,7 +60,9 @@ class ChatAssetsTest(unittest.TestCase):
         self.assertIn('id="chat-pane"', html)
         self.assertIn('href="/chat.css"', html)
         self.assertIn('src="/chat-render.js"', html)
+        self.assertIn('src="/subagents.js"', html)
         self.assertIn('src="/chat.js"', html)
+        self.assertIn('id="chat-subagents"', html)
         # No CDN scripts: the CSP is script-src 'self'.
         self.assertNotIn("cdn.jsdelivr.net/npm/marked", html)
         self.assertNotIn("cdnjs.cloudflare.com/ajax/libs/marked", html)

@@ -91,6 +91,13 @@
   function init(deps) {
     state.deps = deps;
     if (window.ChatRender) window.ChatRender.init(deps);
+    if (window.SubagentBoard) {
+      window.SubagentBoard.init(Object.assign({}, deps, {
+        onSubagentsChanged() {
+          if (state.inited) renderHeader();
+        },
+      }));
+    }
     if (deps && deps.chatConfig) applyChatLimits(deps.chatConfig);
     loadChatLimits();
     buildComposerExtras();
@@ -174,6 +181,7 @@
     if (pane) pane.hidden = false;
     state.visible = true;
     state.session = session;
+    if (window.SubagentBoard) window.SubagentBoard.show(session.id, session);
     const same = state.sessionId === session.id;
     if (same) {
       renderHeader();
@@ -209,6 +217,7 @@
 
   function hide() {
     state.visible = false;
+    if (window.SubagentBoard) window.SubagentBoard.hide();
     closeSocket();
     stopTick();
     if (state.readTimer) { clearTimeout(state.readTimer); state.readTimer = null; }
@@ -233,6 +242,7 @@
     resetTimeline();
     const emptyTimeline = timeline();
     if (emptyTimeline) state.deps.clear(emptyTimeline);
+    if (window.SubagentBoard) window.SubagentBoard.destroy();
     state.sessionId = null;
     state.session = null;
     state.chat = null;
@@ -262,6 +272,7 @@
         `/api/sessions/${encodeURIComponent(sessionId)}/chat/history`,
         { method: 'DELETE' },
       ).then(() => {
+        if (window.SubagentBoard) window.SubagentBoard.reset();
         resetTimeline();
         state.lastSeq = 0;
         state.applied.clear();
@@ -827,6 +838,7 @@
     }
     updateOlderControl();
     renderHeader();
+    if (window.SubagentBoard) window.SubagentBoard.adopt();
     syncComposer();
     // Returning to a session should land at the newest message.
     scrollToBottom(true);
@@ -865,6 +877,7 @@
     }
     state.permissionCards.clear();
     state.pending.clear();
+    if (window.SubagentBoard) window.SubagentBoard.reset();
     state.groups.clear();
     state.streams.clear();
     state.toolCards.clear();
@@ -927,6 +940,9 @@
     state.loading = false;
     state.loaded = true;
     setChat(data.chat);
+    if (window.SubagentBoard) {
+      window.SubagentBoard.setChatState(data.chat);
+    }
     clearActivity();
     const events = Array.isArray(data.events) ? data.events : [];
     // Snapshot events are history: render them, but do not run live-only side
@@ -947,6 +963,7 @@
         );
       }
     }
+    if (window.SubagentBoard) window.SubagentBoard.setChatState(data.chat);
     if (Array.isArray(data.pending)) reconcilePending(data.pending);
     state.lastSeq = Math.max(state.lastSeq, Number(data.last_seq) || 0);
     state.oldestSeq = oldestEventSeq(events);
@@ -965,6 +982,9 @@
     updateJumpButton();
     renderHeader();
     syncComposer();
+    if (window.SubagentBoard) {
+      window.SubagentBoard.reload();
+    }
     if (state.visible) {
       connect(state.lastSeq);
       startTick();
@@ -1236,6 +1256,7 @@
       case 'state': {
         const next = normalizeChat(frame.chat);
         setChat(next);
+        if (window.SubagentBoard) window.SubagentBoard.setChatState(next);
         if (next.status === 'idle' || next.status === 'offline' || next.status === 'error') {
           state.streaming = false;
           // The turn (or the runner) is done; the live status row is stale.
@@ -1268,6 +1289,7 @@
 
   function handleHello(frame) {
     if (frame.chat) setChat(frame.chat);
+    if (window.SubagentBoard && frame.chat) window.SubagentBoard.setChatState(frame.chat);
     // A cached/restored live row belongs to a turn that may have finished
     // while this socket was away.
     const connectedStatus = String((state.chat && state.chat.status) || '');
@@ -1300,6 +1322,7 @@
         );
       }
     }
+    if (window.SubagentBoard && frame.chat) window.SubagentBoard.setChatState(frame.chat);
     if (Array.isArray(frame.pending)) reconcilePending(frame.pending);
     state.lastSeq = Math.max(state.lastSeq, Number(frame.last_seq) || 0);
     if (events.length && !state.oldestSeq) {
@@ -1310,6 +1333,7 @@
     finalizeSnapshot();
     updateJumpButton();
     syncPending();
+    if (window.SubagentBoard) window.SubagentBoard.reload();
     renderHeader();
     syncComposer();
     scheduleNotify();
@@ -1458,6 +1482,11 @@
       case 'checkpoint': handleCheckpoint(payload, seq); break;
       case 'rewind': handleRewind(payload); break;
       default: break;
+    }
+    if (window.SubagentBoard) {
+      try { window.SubagentBoard.event(event, { historical }); } catch (error) {
+        console.error('opencloddie: failed to update subagents', event && event.seq, error);
+      }
     }
     // Remember which rendered element carries each seq so search results can
     // jump back to an event that is already in the timeline.
@@ -1703,8 +1732,8 @@
 
   function subagentLabel(name, input) {
     const data = input && typeof input === 'object' ? input : {};
-    const label = data.subagent_type || data.subagentType || data.agent_type
-      || data.description || data.prompt || name;
+    const label = data.description || data.name || data.subagent_type
+      || data.subagentType || data.agent_type || data.prompt || name;
     return String(label || 'subagent').replace(/\s+/g, ' ').trim().slice(0, 40);
   }
 
@@ -1731,7 +1760,14 @@
     const name = String(block.name || 'tool');
     const input = block.input && typeof block.input === 'object' ? block.input : {};
     state.runningToolNames.set(id, name);
-    if (/^(Agent|Task)$/i.test(name)) noteSubagent(id, subagentLabel(name, input));
+    if (/^(Agent|Task)$/i.test(name)) {
+      noteSubagent(id, subagentLabel(name, input));
+      if (window.SubagentBoard) {
+        window.SubagentBoard.registerToolUse(id, name, input, {
+          parentId: group && group.parent ? group.parent : '',
+        });
+      }
+    }
     const card = window.ChatRender.toolCard(name, input, id);
     state.toolCards.set(id, card);
     state.runningTools.add(id);
@@ -1740,6 +1776,14 @@
       if (existing && existing !== card.nested) {
         while (existing.firstChild) card.nested.append(existing.firstChild);
         existing.remove();
+      }
+      if (window.SubagentBoard) {
+        window.SubagentBoard.decorate(card.nested, id, {
+          name,
+          description: input.description,
+          type: input.subagent_type || input.subagentType || input.agent_type,
+          prompt: input.prompt,
+        });
       }
       card.nested.hidden = !card.nested.firstChild;
       state.nestedContainers.set(id, card.nested);
@@ -1804,6 +1848,7 @@
       if (tl) tl.append(container);
       state.nestedContainers.set(parentId, container);
     }
+    if (window.SubagentBoard) window.SubagentBoard.decorate(container, parentId);
     container.hidden = false;
     return container;
   }
@@ -2037,6 +2082,10 @@
   }
 
   function activityBadge() {
+    if (window.SubagentBoard && typeof window.SubagentBoard.summary === 'function') {
+      const summary = window.SubagentBoard.summary();
+      if (summary) return summary;
+    }
     const agents = Array.from(state.activeSubagents.values());
     if (agents.length) {
       const labels = Array.from(new Set(agents.map((entry) => entry.label).filter(Boolean)));
@@ -2106,17 +2155,31 @@
     }
 
     const activity = activityBadge();
+    let activityEl = null;
+    if (activity && activity.clickable && window.SubagentBoard) {
+      activityEl = deps.h('button', {
+        class: `badge chat-activity chat-activity-button ${activity.kind}`,
+        type: 'button',
+        title: activity.title,
+        text: activity.text,
+        'aria-expanded': window.SubagentBoard.isOpen() ? 'true' : 'false',
+        'aria-controls': 'chat-subagents',
+        onclick: () => window.SubagentBoard.toggle(),
+      });
+    } else if (activity) {
+      activityEl = deps.h('span', {
+        class: `badge chat-activity ${activity.kind}`,
+        title: activity.title,
+        text: activity.text,
+      });
+    }
     const left = deps.h('div', { class: 'chat-head-left' },
       deps.h('span', {
         class: `badge chat-mode-badge ${mode === 'tui' ? 'is-tty' : mode === 'handoff' ? 'is-handoff' : 'is-chat'}`,
         text: mode === 'chat' ? 'chat' : mode === 'tui' ? 'terminal' : mode,
       }),
       model ? deps.h('code', { class: 'chat-model', text: model }) : null,
-      activity ? deps.h('span', {
-        class: `badge chat-activity ${activity.kind}`,
-        title: activity.title,
-        text: activity.text,
-      }) : null,
+      activityEl,
       permControl);
     if (pending > 0 && mode === 'chat') {
       left.append(deps.h('button', {

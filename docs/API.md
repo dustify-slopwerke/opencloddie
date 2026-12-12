@@ -530,6 +530,8 @@ Owner-only, like the terminal/mailbox routes; mutations require
 | Method + path | Body / query | Meaning |
 | --- | --- | --- |
 | `GET /api/sessions/<id>/chat` | `limit=200&after_seq=N` | `{chat, events, pending, last_seq, has_more}` |
+| `GET /api/sessions/<id>/chat/subagents` | — | `{subagents, active_count, total, last_seq}` — derived Task/Agent index for the current conversation |
+| `GET /api/sessions/<id>/chat/subagents/<subagent_id>` | `limit=200&before_seq=N` | `{subagent, events, has_more, oldest_seq}` — the prompt and direct child events, oldest-last page |
 | `POST /api/sessions/<id>/chat/input` | `{content, client_msg_id}` | send a user message; `content` may be text or Anthropic content blocks (text + base64 images) |
 | `POST /api/sessions/<id>/chat/interrupt` | `{}` | stop the current turn (kill+resume) |
 | `POST /api/sessions/<id>/chat/mode` | `{mode:"chat"\|"tui", force}` | hand off between chat and the TUI |
@@ -545,6 +547,9 @@ Owner-only, like the terminal/mailbox routes; mutations require
 `{mode, status, pending, unread, last_seq}`.  `/client/me` advertises
 `features.chat`.  Chat state is stored in the new `chat_*` tables (schema v5);
 interrupts restart the headless process with `--resume` because SIGINT ends it.
+The subagent index is a read model over `chat_events` (Task/Agent tool-use
+blocks plus child events carrying `parent_tool_use_id`), so it also covers
+history written before the board existed and needs no extra table.
 
 ### `GET /healthz`
 
@@ -553,8 +558,8 @@ interrupts restart the headless process with `--resume` because SIGINT ends it.
 ## Static assets
 
 `/`, `/index.html`, `/app.js`, `/stats.js`, `/chat.js`, `/chat-render.js`,
-`/style.css`, `/chat.css`, `/favicon.svg`, `/vendor/*`.  Vendored xterm.js,
-marked, DOMPurify; no external CDN at runtime.  CSP is
+`/subagents.js`, `/style.css`, `/chat.css`, `/favicon.svg`, `/vendor/*`.
+Vendored xterm.js, marked, DOMPurify; no external CDN at runtime.  CSP is
 `default-src 'self'` with `connect-src` permitting same-origin WebSockets.
 
 ## Rate limiting

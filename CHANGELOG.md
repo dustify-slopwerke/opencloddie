@@ -6,6 +6,24 @@ All notable changes to opencloddie are documented here.  The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Subagent board.**  Claude `Task`/`Agent` calls are now visible as
+  individual subagents in the web chat.  On desktop the chat splits into the
+  main conversation and a right-hand rail containing one live box per
+  subagent; finished boxes collapse to their header, and every box can be
+  expanded or focused.  At narrow widths the same view becomes a full-screen
+  list/detail sheet.  The header activity badge opens the board, and the
+  inline subagent blocks carry a name, type, status and **Open** action.
+  The hub derives the index from the existing `chat_events` stream (no schema
+  migration): `GET /api/sessions/<id>/chat/subagents` lists active/finished
+  subagents and `GET /api/sessions/<id>/chat/subagents/<id>` returns a
+  paginated transcript.  Subagent names prefer the Task `description`, then
+  `subagent_type`; prompts are shown as the first message.  Nested subagents
+  appear inside their parent with an action to open their own box.  The
+  activity badge remains after completion so finished subagents can be
+  inspected; `/clear` and **Clear history** reset the board.
+
 ### Changed
 
 - **Quick-send macro buttons.**  The chat header now shows a button for each

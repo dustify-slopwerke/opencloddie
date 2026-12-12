@@ -220,6 +220,14 @@ Stored in `chat_events(kind, payload)`; `event_id` dedupes replay.
 `stream_event` deltas are never stored; they are forwarded as `delta` frames
 and reconciled by the next `assistant_block`.
 
+Subagents do not add an event kind.  A Claude `assistant_block` whose tool is
+`Task` or `Agent` starts one; its `block.input.description`/`subagent_type`
+supply the name and type, and child events carry the tool-use id in
+`parent_tool_use_id`.  The matching `tool_result` for that id closes it.  The
+hub projects this stream into `/chat/subagents`; a child event whose parent
+tool-use block has aged out of the browser's loaded page is still available
+through the detail endpoint.
+
 `result.total_cost_usd` is the CLI's cumulative estimate for the whole session,
 not the turn.  `result.model_usage_since_last_result` is the per-result delta
 (keyed by model, each entry carrying `costUSD`), and is what the turn summary

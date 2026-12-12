@@ -33,8 +33,9 @@ a working session.
 
 Structured chat (experimental) adds a native web view for sessions started with
 `opencloddie run --chat`: streaming Markdown, tool cards and diffs, inline
-approvals and clarifying questions, plan mode, subagents and todos, image
-input, transcript search, and file-checkpoint rewind, backed by Claude Code's
+approvals and clarifying questions, plan mode, a subagent board with an
+individual live transcript per `Task`/`Agent`, todos, image input, transcript
+search, and file-checkpoint rewind, backed by Claude Code's
 documented headless `stream-json` mode.  The same session can be
 handed off between the web chat and the Claude TUI with
 `claude --resume <session-id>`; the tmux session, agent connection and gateway

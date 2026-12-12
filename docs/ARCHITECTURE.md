@@ -259,6 +259,13 @@ client: __agent ◄── unix socket ──► __chat (inside tmux)
                                                             └── permission/form replies
 ```
 
+- Subagents are not a separate store.  The hub projects Claude `Task`/`Agent`
+  tool-use blocks and their child events (`parent_tool_use_id`) into a derived
+  index, resolving the human name from `description`/`subagent_type` and the
+  status from the parent tool result or the session turn.  The browser's
+  subagent board reads `/chat/subagents` and `/chat/subagents/<id>`; nested
+  subagents are rows inside the parent transcript.  This keeps history
+  written before the board existed visible without a migration.
 - The generated runner is a **mode supervisor**.  `state_dir()/mode-<sid>` says
   `chat` or `tui`; `tmux respawn-pane -k` switches modes without losing the tmux
   session or the agent connection.
