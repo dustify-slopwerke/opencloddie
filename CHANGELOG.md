@@ -6,6 +6,8 @@ All notable changes to opencloddie are documented here.  The format follows
 
 ## [Unreleased]
 
+## [0.6.23] - 2026-12-12
+
 ### Added
 
 - **Subagent board.**  Claude `Task`/`Agent` calls are now visible as
