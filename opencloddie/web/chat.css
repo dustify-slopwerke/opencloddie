@@ -111,6 +111,30 @@
   font-family: var(--sans); cursor: pointer; padding: 1px 3px; border-radius: 4px;
 }
 .chat-macros:hover { color: var(--accent); background: var(--panel-3); }
+.chat-macro-quick {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  font: 10.5px var(--mono);
+  line-height: 1.45;
+  cursor: pointer;
+  padding: 1px 7px;
+  border-radius: 999px;
+  max-width: 18ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-macro-quick:hover {
+  color: var(--accent);
+  border-color: rgba(126, 231, 135, .42);
+  background: var(--panel-3);
+}
+.chat-macro-quick.is-armed {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: rgba(126, 231, 135, .12);
+}
 .chat-perm-select {
   font-family: var(--mono); font-size: 10.5px; color: var(--muted);
   background: var(--panel-3); border: 1px solid var(--border);

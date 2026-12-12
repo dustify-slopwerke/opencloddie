@@ -74,6 +74,9 @@
     lastAssistantText: '',
     rewind: { busy: false, pending: false, timer: null, refreshTimer: null },
     macros: null,
+    macrosLoading: null,
+    macrosFailed: false,
+    macroArmed: '',
   };
 
   const BUSY_STATUSES = new Set([
@@ -191,6 +194,7 @@
     resetAttachments();
     resetSearch();
     setSuggestion('');
+    state.macroArmed = '';
     blankSessionState();
     state.sessionId = session.id;
     state.session = session;
@@ -288,27 +292,63 @@
     return flat.length > 90 ? `${flat.slice(0, 90)}…` : flat;
   }
 
-  function loadMacros(force) {
+  function loadMacros(force, quiet) {
     const deps = state.deps;
     if (!deps || typeof deps.api !== 'function') return Promise.resolve(null);
     if (!force && state.macros !== null) return Promise.resolve(state.macros);
-    return deps.api('/api/macros')
+    if (state.macrosLoading) return state.macrosLoading;
+    const pending = deps.api('/api/macros')
       .then((data) => {
         state.macros = Array.isArray(data && data.macros) ? data.macros : [];
+        state.macrosFailed = false;
+        // The header carries a quick-send button per macro, so refresh it as
+        // soon as the list arrives (or changes after an edit).
+        renderHeader();
         return state.macros;
       })
       .catch((error) => {
-        if (deps.toast) {
+        state.macrosFailed = true;
+        if (!quiet && deps.toast) {
           deps.toast(error && error.message ? error.message : 'Could not load macros', 'error');
         }
         return null;
       });
+    state.macrosLoading = pending;
+    pending.then(() => {
+      if (state.macrosLoading === pending) state.macrosLoading = null;
+    });
+    return pending;
+  }
+
+  function macroKey(macro) {
+    return macro === BUILTIN_MACRO ? 'builtin:clear' : `id:${macro.id}`;
+  }
+
+  function setMacroArmed(key) {
+    state.macroArmed = key || '';
+    renderHeader();
   }
 
   function openMacros() {
+    setMacroArmed('');
     loadMacros(true).then((macros) => {
       if (macros !== null) showMacrosModal(macros);
     });
+  }
+
+  // A quick-send button dispatches the macro body straight to the runner.  The
+  // composer is deliberately left untouched: the first click only arms the
+  // button, the second sends.
+  function sendMacro(macro) {
+    const body = String(macro.body || '');
+    setMacroArmed('');
+    if (!body.trim()) return;
+    if (!canSendNow()) {
+      notifyCannotSend();
+      return;
+    }
+    setSuggestion('');
+    dispatchContent(body, uid());
   }
 
   function insertMacro(body) {
@@ -2111,10 +2151,34 @@
       right.append(deps.h('span', { class: 'chat-metric', text: `${window.ChatRender.fmtTokens(chat.context_tokens)} ctx` }));
     }
     if (mode === 'chat' && state.sessionId) {
+      if (state.macros === null && !state.macrosLoading && !state.macrosFailed
+        && typeof deps.api === 'function') {
+        loadMacros(false, true);
+      }
+      // One quick-send button per macro, ahead of the management link.  The
+      // first click arms it, the second sends the body without touching the
+      // composer.
+      for (const macro of [BUILTIN_MACRO].concat(state.macros || [])) {
+        const key = macroKey(macro);
+        const armed = state.macroArmed === key;
+        right.append(deps.h('button', {
+          class: `chat-macro-quick${armed ? ' is-armed' : ''}`,
+          type: 'button',
+          'aria-pressed': armed ? 'true' : 'false',
+          title: armed
+            ? `Click again to send /${macro.name}`
+            : `Send /${macro.name} — click twice`,
+          text: macro.name,
+          onclick: () => {
+            if (state.macroArmed === key) sendMacro(macro);
+            else setMacroArmed(key);
+          },
+        }));
+      }
       right.append(deps.h('button', {
         class: 'chat-macros',
         type: 'button',
-        title: 'Saved messages you can insert into the composer',
+        title: 'Manage saved macros',
         text: 'Macros',
         onclick: openMacros,
       }));
@@ -2294,28 +2358,7 @@
     syncComposer();
   }
 
-  function sendMessage() {
-    const input = node('chat-input');
-    if (!input) return;
-    const text = input.value.trim();
-    const attachments = state.attachments.slice();
-    if (!text && !attachments.length) return;
-    if (!canSendNow()) {
-      if (state.deps.toast) {
-        const mode = modeOf(state.chat, state.session);
-        if (!state.session || !state.session.online) state.deps.toast('Session is offline', 'warn');
-        else if (mode !== 'chat') state.deps.toast('Switch to chat mode to send', 'warn');
-        else state.deps.toast('Chat is not ready yet', 'warn');
-      }
-      return;
-    }
-    const content = buildOutgoingContent(text, attachments);
-    const clientMsgId = uid();
-    input.value = '';
-    clearAttachments();
-    setSuggestion('');
-    autoResize();
-    syncComposer();
+  function dispatchContent(content, clientMsgId) {
     if (state.ws && state.ws.readyState === WebSocket.OPEN) {
       try {
         state.ws.send(JSON.stringify({ t: 'input', client_msg_id: clientMsgId, content }));
@@ -2325,6 +2368,37 @@
       } catch (_) { /* fall back to REST */ }
     }
     sendViaRest(content, clientMsgId);
+  }
+
+  function notifyCannotSend() {
+    if (!state.deps) return;
+    if (state.deps.toast) {
+      const mode = modeOf(state.chat, state.session);
+      if (!state.session || !state.session.online) state.deps.toast('Session is offline', 'warn');
+      else if (mode !== 'chat') state.deps.toast('Switch to chat mode to send', 'warn');
+      else state.deps.toast('Chat is not ready yet', 'warn');
+    }
+  }
+
+  function sendMessage() {
+    const input = node('chat-input');
+    if (!input) return;
+    const text = input.value.trim();
+    const attachments = state.attachments.slice();
+    if (!text && !attachments.length) return;
+    if (!canSendNow()) {
+      notifyCannotSend();
+      return;
+    }
+    const content = buildOutgoingContent(text, attachments);
+    const clientMsgId = uid();
+    input.value = '';
+    clearAttachments();
+    setSuggestion('');
+    setMacroArmed('');
+    autoResize();
+    syncComposer();
+    dispatchContent(content, clientMsgId);
   }
 
   function stopTurn() {

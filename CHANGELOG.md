@@ -6,6 +6,14 @@ All notable changes to opencloddie are documented here.  The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **Quick-send macro buttons.**  The chat header now shows a button for each
+  macro (the built-in `clear` plus saved macros) next to the **Macros**
+  management link.  The first click arms the button, the second sends the
+  macro body directly; the composer is left untouched.  Selecting **Insert**
+  in the macros dialog still fills the composer for review as before.
+
 ## [0.6.22] - 2026-12-01
 
 ### Added
