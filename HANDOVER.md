@@ -4,6 +4,23 @@ This is the working handover for the current chat session. Read this before
 clearing context. It records the current deployment, what was built and fixed,
 the traps we hit, and the next steps.
 
+## Handover snapshot (2026-12-12)
+
+- **You can clear context.**  Production is healthy on **0.6.23**; both
+  in-container `/healthz` listeners return `0.6.23`.
+- **Source:** `main` is clean and matches both remotes at this handover
+  commit.  The release commit is `f6c3a93`, tag `v0.6.23` on both remotes.
+- **Tests:** 191 passed / 2 skipped for the release.  The release, CI and
+  CodeQL workflows are green.
+- **Deployed image:** local registry `:latest` = `:0.6.23` = `:f6c3a93`
+  (`51c5cdabe115`); GHCR has multi-arch amd64/arm64.
+- **Live feature:** subagent board plus quick-send macros.  The current
+  session's runner/agent predate 0.6.23 and keep their process until
+  restarted; this does not affect the hub or web board.
+- **First action after clearing:** read “Current state” and
+  “Subagent board”; test the board in the live chat.  Do not release or
+  deploy again without an explicit request.
+
 ## Current state
 
 - **Production**: https://oc.dustify.com, container `opencloddie-opencloddie-1`,
@@ -69,9 +86,9 @@ the traps we hit, and the next steps.
 ### Resume checklist for the next session
 
 1. `cd ~/src/opencloddie && git status` — expect a clean tree and `main`
-   matching both remotes at `f6c3a93` (tag `v0.6.23`).  The release includes
-   `88de769` (subagent board), `34217d2` (quick-send macros) and `80a892b`
-   (pre-release handover).
+   matching both remotes at this handover commit; `v0.6.23` points at
+   `f6c3a93`.  The release includes `88de769` (subagent board), `34217d2`
+   (quick-send macros) and `80a892b` (pre-release handover).
 2. Read the “Subagent board”, “Quick-send macro buttons”, “Tier 3 v1” and
    “0.6.23” sections below, then run `./scripts/test.sh` (191 passed /
    2 skipped; the tmux kill test may need one rerun).
