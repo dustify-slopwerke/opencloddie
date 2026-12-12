@@ -1,4 +1,4 @@
-# opencloddie handover — 2026-12-01
+# opencloddie handover — 2026-12-12
 
 This is the working handover for the current chat session. Read this before
 clearing context. It records the current deployment, what was built and fixed,
@@ -7,27 +7,34 @@ the traps we hit, and the next steps.
 ## Current state
 
 - **Production**: https://oc.dustify.com, container `opencloddie-opencloddie-1`,
-  image `r.dustify.com/opencloddie:latest` (the 0.6.22 image
-  `3514e41dbcfd`), healthy (`/healthz` via the container →
-  `{"ok":true,"version":"0.6.22","mode":"web"}`).  opencode chat is still off
-  in production because `chat.clients` keeps its default `["claude"]`;
-  enabling it is a config change plus a restart.
-- **Source**: `~/src/opencloddie`, branch `main`.  Release commits are
-  `28419a4` (`0.6.22`) tagged `v0.6.22`, `0517c77` (`0.6.21`, `v0.6.21`),
-  `11ed552` (`0.6.20`, `v0.6.20`) and `9421541` (`0.6.19`, `v0.6.19`) on both
-  remotes (`origin` Gitea and `github`).  `main` matches both remotes and the
-  working tree is clean.
-- **Working tree**: **clean**.  0.6.22 (release commit `28419a4`) is released
-  and deployed; it ships the two web features from `a892aec`: per-user
-  **custom chat macros** (server store, schema v5, header Macros control) and
-  **whole-number OpenCode quota labels**.  **Tier 3 v1** (opencode native
-  structured web chat) shipped in 0.6.21.  Tier 1 + 2 (`ddd7267`) shipped in
-  0.6.19; 0.6.20 is the client-switch ordering fix.
-- **Tests**: full suite **185 passed, 2 skipped** (~112s) for the 0.6.22
-  release.  That includes the Tier 3 SSE/normalization/contract/gating tests,
-  `StreamShutdownTest`, and the opencode chat end-to-end test (real client +
-  fake `opencode serve` + hub + chat WebSocket).  The 0.6.21 release run was
-  182 passed / 2 skipped.
+  image `r.dustify.com/opencloddie:latest` (the 2026-12-02 quick-macro build
+  `261e5bd12d24`, also tagged `:0.6.22`), healthy (`/healthz` via the
+  container → `{"ok":true,"version":"0.6.22","mode":"web"}`).  opencode chat
+  is still off in production because `chat.clients` keeps its default
+  `["claude"]`; enabling it is a config change plus a restart.
+- **Source**: `~/src/opencloddie`, branch `main`.  The latest local feature
+  commits are `88de769` (**subagent board**) and `34217d2` (quick-send macro
+  buttons), on top of the released 0.6.22 commit `28419a4` (tag `v0.6.22`).
+  Both feature commits are **local only**; `main` is ahead of `origin` and
+  `github` and has not been pushed.  Older release commits are `0517c77`
+  (`0.6.21`), `11ed552` (`0.6.20`) and `9421541` (`0.6.19`).
+- **Working tree**: clean after the handover commit.  The quick-macro build
+  is what production is running; the subagent board is committed but **not
+  built, released, pushed or deployed**.  0.6.22 (release commit `28419a4`)
+  remains the released version; it ships the two web features from `a892aec`:
+  per-user **custom chat macros** (server store, schema v5, header Macros
+  control) and **whole-number OpenCode quota labels**.  **Tier 3 v1**
+  (opencode native structured web chat) shipped in 0.6.21.  Tier 1 + 2
+  (`ddd7267`) shipped in 0.6.19; 0.6.20 is the client-switch ordering fix.
+- **Tests**: full suite **191 passed, 2 skipped** (~120s), last run
+  2026-12-12 after the subagent board.  The new `test_chat_subagents.py`
+  covers the derived index, names, nested records, status transitions,
+  reset, pagination and owner checks.  The suite still includes the Tier 3
+  SSE/normalization/contract/gating tests, `StreamShutdownTest`, and the
+  opencode chat end-to-end test.  Browser QA for the board ran in headless
+  Chromium at 1400×900 and 390×844 (auto-open, tiles, inline labels, mobile
+  list/detail and no JS errors); there is no automated JS test harness.
+  The 0.6.21 release run was 182 passed / 2 skipped.
 - **Release**: `v0.6.19` failed its GitHub Release workflow in the test step
   (`test_opencode_env_and_run` assumed `claude` was on PATH); no 0.6.19
   assets/GHCR were published and the tag remains.  `v0.6.20` fixed the
@@ -45,42 +52,119 @@ the traps we hit, and the next steps.
 - **Session**: the current chat session; cwd `~/src/opencloddie`.  Current mode
   is **chat**; chat history is preserved in the hub and permission mode is
   `auto`.
-- **Next action**: the user will test the **opencode CLI integration** next.
-  The 0.6.22 chat-macros and usage-label changes are released and live
-  (185 tests; macros UI exercised in headless Chromium; production
-  `GET /api/macros` returns an empty list for the live user).  The 2026-12-01
-  manual-matrix pass covered text/tool, all three mailbox MCP tools, image
-  rejection, project/shared isolation, private-serve crash recovery, TUI
-  detach/reattach, a 20-turn soak and key revocation (results below); no code
-  change was required.  Remaining optional items: multi-model families need
-  additional production keys, a multi-hour (not just 20-turn) memory soak, and
-  message-history reconciliation after an SSE reconnect (durable-log gap
-  replay is not viable; see “Tier 3 v1 durable-log finding”).  Do not bump the
-  version, tag, release or deploy without an explicit request.
+- **Next action**: the subagent board is committed (`88de769`) but **not
+  deployed**; 0.6.22 remains the released version and production still runs
+  the 2026-12-02 quick-macro image.  The user has explicitly deferred deploy.
+  To try it before a release, build and run the local image, or wait for an
+  explicit release/deploy request.  The 2026-12-01 manual-matrix pass covered
+  text/tool, all three mailbox MCP tools, image rejection, project/shared
+  isolation, private-serve crash recovery, TUI detach/reattach, a 20-turn
+  soak and key revocation (results below); no code change was required.
+  Remaining optional items: multi-model families need additional production
+  keys, a multi-hour (not just 20-turn) memory soak, and message-history
+  reconciliation after an SSE reconnect (durable-log gap replay is not
+  viable; see “Tier 3 v1 durable-log finding”).  Do not bump the version,
+  tag, push, release or deploy again without an explicit request.
 
 ### Resume checklist for the next session
 
-1. `cd ~/src/opencloddie && git status` — the tree is clean and `main` matches
-   both remotes.  `git log --oneline -3` should show the 0.6.22 release commit
-   `28419a4` (tag `v0.6.22`), `5355961` (handover refresh) and `a892aec`
-   (macros/labels feature).  The release tag `v0.6.22` is on `28419a4`.
-2. Read the “Tier 3 v1” and “0.6.22” sections below, then run
-   `./scripts/test.sh` (185 passed / 2 skipped; the tmux kill test may need
-   one rerun).
-3. Quick sanity check of the surface:
-   `python3 -m unittest tests.test_opencode_chat tests.test_opencode_chat_e2e -v`
-   and, for macros, `python3 -m unittest tests.test_chat_db tests.test_api -v`.
-4. Live QA is done (round 2): text/tool, permission, form/cancel, interrupt,
-   10-turn memory soak and browser QA all passed; the image-attach gating gap
-   is fixed.  To reproduce the harness, see “Reproduce the live-QA harness”
-   below.  To try it by hand, set `"chat": {"clients": ["claude",
-   "opencode"]}` in the server config, restart, install the client, then
+1. `cd ~/src/opencloddie && git status` — expect a clean tree and `main` three
+   commits ahead of both remotes: `88de769` (subagent board), `34217d2`
+   (quick-send macros) and the handover commit, on top of the 0.6.22 release
+   commit `28419a4`.  Decide with the user whether to push/release before
+   further work.
+2. Read the “Subagent board”, “Quick-send macro buttons”, “Tier 3 v1” and
+   “0.6.22” sections below, then run `./scripts/test.sh` (191 passed /
+   2 skipped; the tmux kill test may need one rerun).
+3. Quick sanity check of the board surface:
+   `python3 -m unittest tests.test_chat_subagents tests.test_chat_assets -v`.
+   For a browser pass, serve the app and load a session with a `Task`/`Agent`
+   call; check the desktop rail, the inline **Open** row, mobile list/detail,
+   a finished collapsed box, and `/clear`.
+4. Live QA for opencode is done (round 2): text/tool, permission,
+   form/cancel, interrupt, 10-turn memory soak and browser QA all passed; the
+   image-attach gating gap is fixed.  To reproduce the harness, see
+   “Reproduce the live-QA harness” below.  To try it by hand, set
+   `"chat": {"clients": ["claude", "opencode"]}` in the server config,
+   restart, install the client, then
    `opencloddie run --chat --client opencode -n <name>` and open the web chat.
-5. Production is 0.6.22 with opencode chat **off** by default.  The former
+5. Production is 0.6.22 with opencode chat **off** by default, running the
+   2026-12-02 quick-macro image `261e5bd12d24` (tagged `:latest` and
+   `:0.6.22`) while still reporting 0.6.22.  The former
    open item, `GET /api/experimental/session/{id}/log` replay semantics, is
    resolved (endpoint inactive under `opencode serve`; see the finding
    section) and recorded in `docs/OPENCODE-CLIENT.md` § 3.9.  Enabling opencode
-   chat, a further release, or a deploy needs the user's explicit request.
+   chat, a further release, or another deploy needs the user's explicit
+   request.
+
+## Subagent board (committed 2026-12-12, not deployed)
+
+Commit `88de769`.  No schema migration, no version bump, no image build and no
+deploy.  The hub projects `Task`/`Agent` tool-use blocks and their child events
+(`parent_tool_use_id`) from `chat_events`; the name prefers the Task
+`description`, then `subagent_type`.  The matching parent `tool_result` closes
+a subagent; an unfinished subagent from a previous turn or an idle/offline
+session is shown as `interrupted`.
+
+- **Endpoints:** `GET /api/sessions/<id>/chat/subagents` returns
+  `{subagents, active_count, total, last_seq}`.  `GET
+  /api/sessions/<id>/chat/subagents/<id>?limit=200&before_seq=N` returns the
+  prompt, direct child events, `has_more` and `oldest_seq`.  Both are
+  owner-only and go through the existing chat-client gate.
+- **Desktop:** the main conversation stays in the left pane and the subagent
+  rail is on the right (35%, 320–460px).  Active subagents get boxes; the
+  first four are expanded, finished boxes collapse to their header.  Boxes
+  can be expanded or focused.  Nested subagents stay as an inline row inside
+  the parent and get a box only when opened/focused.
+- **Mobile/narrow (<980px):** the same view becomes a full-screen overlay;
+  list of boxes, tap for detail, back/close.  No auto-open on narrow; the
+  header badge is the entry point.
+- **Entry points:** the existing activity badge is now a button and remains
+  after completion (`1 subagent` / `N subagents`); inline subagent blocks add
+  a name/type/status row with **Open**.  The open/closed preference persists
+  in `localStorage`; desktop auto-opens when the preference is on.
+- **Files:** `opencloddie/chat.py` (derived index), `opencloddie/db.py`
+  (`chat_events_all`), `opencloddie/httpd.py` (routes/static),
+  `opencloddie/web/subagents.js` (new board), `chat.js`, `chat.css`,
+  `index.html`, `tests/test_chat_subagents.py`, `tests/test_chat_assets.py`,
+  docs/CHANGELOG/README.
+- **Verification:** 191 passed / 2 skipped; headless Chromium at 1400×900 and
+  390×844 exercised auto-open, one expanded active slot, finished collapse,
+  inline labels, mobile list/detail and no JS errors.  No JS test harness
+  exists; the browser pass is manual/reproducible with a fake ChatView/API
+  page.  Not deployed, so production behavior is unchanged.
+
+## Quick-send macro buttons (deployed 2026-12-02, committed 2026-12-12)
+
+Commit `34217d2`.  Built from the working tree on top of 0.6.22 (image
+`261e5bd12d24`, tagged `:latest` and `:0.6.22`; container recreated; both
+health endpoints report 0.6.22).
+
+- The chat header now renders one small pill button per macro — the built-in
+  `clear` first, then each saved macro — immediately before the **Macros**
+  management link.
+- First click **arms** the pill (accent border/background,
+  `aria-pressed="true"`, tooltip “Click again to send”); the second click
+  sends the macro body directly through the same WebSocket/REST path as the
+  composer (`dispatchContent`).  The composer, its draft and attachments are
+  untouched, and there is no pre-fill.
+- Arming one macro replaces any other armed macro.  Arming is cleared by a
+  normal send, a session switch, or opening the Macros manager.
+- Macros auto-load when a chat session renders (deduped, quiet on failure,
+  retried when the manager opens) so the header pills appear without opening
+  the dialog.  The dialog **Insert** action still fills the composer for
+  review, as in 0.6.22.
+- Files: `opencloddie/web/chat.js`, `opencloddie/web/chat.css`,
+  `CHANGELOG.md` (`[Unreleased]`) and this handover.  No server/schema
+  changes.
+- Verification: full suite 185 passed / 2 skipped; the macro click flow was
+  not browser-tested at deploy time (the later board browser pass was
+  separate).  After deploy, the in-container `/healthz` endpoints were
+  healthy and the served `/chat.js` and `/chat.css` contain
+  `chat-macro-quick`; assets are served `Cache-Control: no-cache`.
+- Live check to do: in the web chat, click `clear`/`handover` once (pill
+  turns green), click again (message sends, composer draft unchanged); open
+  **Macros** and confirm Insert still fills the composer.
 
 ## 0.6.22 — custom chat macros and quota labels (released 2026-12-01)
 
@@ -95,7 +179,9 @@ hub and schema changes are live in the 0.6.22 container (schema v5).
   **Macros** control that lists saved macros plus the native **`/clear`**
   built-in.  Selecting a macro only fills the composer (confirming before it
   replaces a draft); nothing is sent until Enter.  No auto-send, action
-  macros, chained sequences, MCP/shell calls, or slash autocomplete.
+  macros, chained sequences, MCP/shell calls, or slash autocomplete.  The
+  2026-12-02 follow-up above later added header arm-then-send buttons,
+  deployed without a release.
 - **Usage labels.**  OpenCode quota percentages now render as whole numbers
   (`28%`), with `<1%` for a nonzero value under 0.5%, instead of one decimal.
   The label, tooltip and accessible name use the same format.
@@ -105,8 +191,8 @@ Files touched in `a892aec`: `opencloddie/db.py`, `opencloddie/httpd.py`,
 `opencloddie/web/chat.css`, `tests/test_api.py`, `tests/test_chat_db.py`,
 `tests/test_db.py`, plus `CHANGELOG.md`, `docs/API.md`,
 `docs/ARCHITECTURE.md`, `docs/BACKLOG.md`, `docs/DEVELOPMENT.md`,
-`docs/RELEASE.md` and this handover.  Nothing was committed, tagged, released
-or deployed.
+`docs/RELEASE.md` and this handover.  The feature landed in `a892aec` and the
+release commit is `28419a4` (tag `v0.6.22`).
 
 Verification: full suite **185 passed, 2 skipped** (~110s; three new tests
 cover macro DB scope/CRUD, API CRUD/validation/per-user isolation, and CSRF).
@@ -769,12 +855,18 @@ The work in this session was the native web chat UI and its reliability.
   (schema v5) with `GET/POST /api/macros` and `PATCH/DELETE
   /api/macros/<id>`, plus a header **Macros** control that fills the composer
   (and lists the built-in `/clear`).  OpenCode quota percentages render as
-  whole numbers (`28%`, `<1%`).  Released and deployed.
+  whole numbers (`28%`, `<1%`).  Released and deployed.  A 2026-12-02
+  follow-up (deployed, committed in `34217d2`) adds header quick-send pills:
+  the first click arms, the second sends directly and leaves the composer
+  alone.  The 2026-12-12 subagent board (`88de769`) is committed but not
+  deployed.
 
 ## Key files
 
 - `opencloddie/web/chat.js` — ChatView controller: event application, scroll
   pinning, approvals, pending reconciliation, jump controls, session cache.
+- `opencloddie/web/subagents.js` — SubagentBoard: derived list, desktop rail,
+  mobile list/detail, per-box transcripts, inline labels.
 - `opencloddie/web/chat-render.js` — Markdown, tool cards, permission cards,
   question forms, diffs.
 - `opencloddie/web/app.js` — app shell, tabs, topbar, session list, modals.
@@ -918,11 +1010,14 @@ GitHub Release workflow runs on the tag and publishes GHCR + assets. See
 
 ## Verification snapshot
 
-- Production `0.6.22` healthy (`/healthz` → `{"ok":true,"version":"0.6.22",
-  "mode":"web"}`, 2026-12-01 ~10:02 UTC); the image is `3514e41dbcfd` and
-  `/install/opencloddie` serves a 0.6.22 client; `GET /api/macros` returns
-  `{"ok":true,"macros":[]}` for the live user.  Release, CI and CodeQL are
-  green for `28419a4`; the GitHub Release has client/wheel/sdist and GHCR
+- Production `0.6.22` healthy (2026-12-02 ~04:36 UTC, in-container `/healthz`
+  → `{"ok":true,"version":"0.6.22","mode":"web"}` and `"mode":"api"`); the
+  image is `261e5bd12d24` (2026-12-02 quick-macro build, tagged `:latest` and
+  `:0.6.22`), and the served `/chat.js` and `/chat.css` contain
+  `chat-macro-quick`.  `/install/opencloddie` serves a 0.6.22 client;
+  `GET /api/macros` returned `{"ok":true,"macros":[]}` at the 0.6.22 check
+  (the user now has saved macros, e.g. `handover`).  Release, CI and CodeQL
+  are green for `28419a4`; the GitHub Release has client/wheel/sdist and GHCR
   `0.6.22` has amd64 and arm64.  The public edge returns a
   302 for `/healthz` (nginx/Authelia), so health was checked through the
   container address.  (The 0.6.21 release was green and has client/wheel/sdist
